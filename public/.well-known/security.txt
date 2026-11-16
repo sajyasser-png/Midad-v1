@@ -1,0 +1,5 @@
+Contact: mailto:sajyasser@gmail.com
+Expires: 2027-11-15T23:59:59.000Z
+Preferred-Languages: ar, en
+Canonical: https://ais-pre-pbuvl7bez7q36ot7xyo5ka-512021432755.europe-west1.run.app/.well-known/security.txt
+Policy: https://ais-pre-pbuvl7bez7q36ot7xyo5ka-512021432755.europe-west1.run.app/

@@ -1,0 +1,468 @@
+@import url('https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400;1,700&family=Amiri+Quran&family=Vazirmatn:wght@100..900&family=Reem+Kufi:wght@400..700&family=Noto+Kufi+Arabic:wght@100..900&display=swap');
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light dark;
+
+  /* OS System Color Tokens (CSS Color 4) */
+  --sys-canvas: Canvas;
+  --sys-canvas-text: CanvasText;
+  --sys-surface: color-mix(in oklab, Canvas 96%, CanvasText 4%);
+  --sys-surface-2: color-mix(in oklab, Canvas 91%, CanvasText 9%);
+  --sys-surface-3: color-mix(in oklab, Canvas 84%, CanvasText 16%);
+  --sys-field: Field;
+  --sys-field-text: FieldText;
+  --sys-button: ButtonFace;
+  --sys-button-text: ButtonText;
+  --sys-accent: AccentColor;
+  --sys-accent-text: AccentColorText;
+  --sys-accent-soft: color-mix(in oklab, AccentColor 14%, Canvas);
+  --sys-accent-border: color-mix(in oklab, AccentColor 34%, Canvas);
+  --sys-accent-hover: color-mix(in oklab, AccentColor 86%, CanvasText);
+  --sys-muted: color-mix(in oklab, CanvasText 68%, Canvas);
+  --sys-subtle: color-mix(in oklab, CanvasText 48%, Canvas);
+  --sys-border: color-mix(in oklab, CanvasText 14%, Canvas);
+  --sys-border-strong: color-mix(in oklab, CanvasText 26%, Canvas);
+  --sys-highlight: Highlight;
+  --sys-highlight-text: HighlightText;
+  --sys-link: LinkText;
+
+  /* Backward-compatible aliases */
+  --bg: var(--sys-canvas);
+  --text: var(--sys-canvas-text);
+  --bg-color: var(--sys-canvas);
+  --text-color: var(--sys-canvas-text);
+  --button-bg: var(--sys-button);
+  --button-text: var(--sys-button-text);
+  --field-bg: var(--sys-field);
+  --field-text: var(--sys-field-text);
+  --accent: var(--sys-accent);
+  --accent-text: var(--sys-accent-text);
+  --link: var(--sys-link);
+  --highlight: var(--sys-highlight);
+  --highlight-text: var(--sys-highlight-text);
+  --border-color: var(--sys-border);
+
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Vazirmatn", sans-serif;
+  accent-color: var(--sys-accent);
+}
+
+/* Classic Original Mode (الوضع العادي الأصلي - الدفء التراثي والألوان الكهرمانية)
+   Placed outside @layer so it cleanly overrides unlayered :root OS system tokens */
+html[data-ui-style="classic"] {
+  --sys-canvas: #fdf8ee;
+  --sys-canvas-text: #451a03;
+  --sys-surface: #fffdf7;
+  --sys-surface-2: #fef6e0;
+  --sys-surface-3: #fdebc4;
+  --sys-field: #ffffff;
+  --sys-field-text: #451a03;
+  --sys-button: #fef3c7;
+  --sys-button-text: #78350f;
+  --sys-accent: #b45309;
+  --sys-accent-text: #ffffff;
+  --sys-accent-soft: #fef3c7;
+  --sys-accent-border: rgba(180, 83, 9, 0.28);
+  --sys-accent-hover: #92400e;
+  --sys-muted: #78350f;
+  --sys-subtle: #92400e;
+  --sys-border: rgba(180, 83, 9, 0.18);
+  --sys-border-strong: rgba(180, 83, 9, 0.34);
+  --sys-highlight: #fde68a;
+  --sys-highlight-text: #451a03;
+  --sys-link: #b45309;
+
+  --bg: var(--sys-canvas);
+  --text: var(--sys-canvas-text);
+  --bg-color: var(--sys-canvas);
+  --text-color: var(--sys-canvas-text);
+  --button-bg: var(--sys-button);
+  --button-text: var(--sys-button-text);
+  --field-bg: var(--sys-field);
+  --field-text: var(--sys-field-text);
+  --accent: var(--sys-accent);
+  --accent-text: var(--sys-accent-text);
+  --link: var(--sys-link);
+  --highlight: var(--sys-highlight);
+  --highlight-text: var(--sys-highlight-text);
+  --border-color: var(--sys-border);
+
+  font-family: "Vazirmatn", system-ui, -apple-system, sans-serif;
+  accent-color: #b45309;
+}
+
+html[data-ui-style="classic"].dark {
+  --sys-canvas: #0c0a09;
+  --sys-canvas-text: #fef3c7;
+  --sys-surface: #1c1917;
+  --sys-surface-2: #292524;
+  --sys-surface-3: #3b332e;
+  --sys-field: #1c1917;
+  --sys-field-text: #fef3c7;
+  --sys-button: #292524;
+  --sys-button-text: #fde68a;
+  --sys-accent: #f59e0b;
+  --sys-accent-text: #1c1917;
+  --sys-accent-soft: rgba(245, 158, 11, 0.15);
+  --sys-accent-border: rgba(245, 158, 11, 0.32);
+  --sys-accent-hover: #fbbf24;
+  --sys-muted: #e5c99b;
+  --sys-subtle: #b89f78;
+  --sys-border: rgba(245, 158, 11, 0.18);
+  --sys-border-strong: rgba(245, 158, 11, 0.34);
+  --sys-highlight: rgba(245, 158, 11, 0.32);
+  --sys-highlight-text: #fef3c7;
+  --sys-link: #fbbf24;
+  accent-color: #f59e0b;
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-ui-style="classic"]) {
+    --sys-border: color-mix(in oklab, CanvasText 45%, Canvas);
+    --sys-border-strong: CanvasText;
+    --border-color: CanvasText;
+  }
+}
+
+@theme {
+  --font-amiri: "Amiri", serif;
+  --font-quran: "Amiri Quran", serif;
+  --font-vazir: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Vazirmatn", sans-serif;
+  --font-kufi: "Reem Kufi", system-ui, sans-serif;
+  --font-noto-kufi: "Noto Kufi Arabic", system-ui, sans-serif;
+}
+
+@theme inline {
+  --color-sys-canvas: var(--sys-canvas);
+  --color-sys-text: var(--sys-canvas-text);
+  --color-sys-surface: var(--sys-surface);
+  --color-sys-surface-2: var(--sys-surface-2);
+  --color-sys-surface-3: var(--sys-surface-3);
+  --color-sys-field: var(--sys-field);
+  --color-sys-field-text: var(--sys-field-text);
+  --color-sys-button: var(--sys-button);
+  --color-sys-button-text: var(--sys-button-text);
+  --color-sys-accent: var(--sys-accent);
+  --color-sys-accent-text: var(--sys-accent-text);
+  --color-sys-accent-soft: var(--sys-accent-soft);
+  --color-sys-accent-border: var(--sys-accent-border);
+  --color-sys-accent-hover: var(--sys-accent-hover);
+  --color-sys-muted: var(--sys-muted);
+  --color-sys-subtle: var(--sys-subtle);
+  --color-sys-border: var(--sys-border);
+  --color-sys-border-strong: var(--sys-border-strong);
+}
+
+@layer base {
+  [data-theme="light"] {
+    color-scheme: light;
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  html.system:not([data-ui-style="classic"]) {
+    color-scheme: light dark;
+    accent-color: auto;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Vazirmatn", sans-serif;
+  }
+
+  html[data-ui-style="classic"] body {
+    font-family: "Vazirmatn", system-ui, -apple-system, sans-serif;
+  }
+
+  html {
+    background-color: var(--sys-canvas);
+    color: var(--sys-canvas-text);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Vazirmatn", sans-serif;
+    background-color: var(--sys-canvas);
+    color: var(--sys-canvas-text);
+    accent-color: var(--sys-accent);
+    @apply transition-colors duration-300;
+  }
+
+  html.system:not([data-ui-style="classic"]) body,
+  html.system:not([data-ui-style="classic"]) .noor-mode,
+  html.system:not([data-ui-style="classic"]) .spiritual-bg {
+    background-color: var(--sys-canvas);
+    color: var(--sys-canvas-text);
+  }
+
+  input,
+  select,
+  textarea {
+    accent-color: var(--sys-accent);
+    color-scheme: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--sys-accent);
+    outline-offset: 2px;
+  }
+
+  @media (forced-colors: active) {
+    * {
+      forced-color-adjust: auto;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.text-quran {
+  color: var(--sys-canvas-text);
+}
+
+.font-quran {
+  font-family: var(--font-quran);
+}
+
+.font-amiri {
+  font-family: var(--font-amiri);
+}
+
+.font-kufi {
+  font-family: var(--font-kufi);
+}
+
+.font-noto-kufi {
+  font-family: var(--font-noto-kufi);
+}
+
+/* Custom Scrollbar - System Aware */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--sys-accent) 38%, transparent);
+  border-radius: 10px;
+  transition: background-color 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--sys-accent) 65%, transparent);
+}
+
+/* Native System Glassmorphism Utilities */
+.glass-effect {
+  background-color: color-mix(in oklab, var(--sys-surface) 92%, transparent);
+  color: var(--sys-canvas-text);
+  border: 1px solid var(--sys-border);
+  @apply backdrop-blur-md shadow-lg;
+}
+
+.glass-card {
+  background-color: color-mix(in oklab, var(--sys-surface) 88%, transparent);
+  color: var(--sys-canvas-text);
+  border: 1px solid var(--sys-border);
+  @apply backdrop-blur-sm;
+}
+
+/* Selection using System Highlight Tokens */
+::selection {
+  background: var(--sys-highlight);
+  color: var(--sys-highlight-text);
+}
+
+/* Noor & Spiritual Mode Styles - 100% OS System Token Driven */
+.noor-mode {
+  background-color: var(--sys-canvas);
+  color: var(--sys-canvas-text);
+  background-image: radial-gradient(circle at 50% -20%, color-mix(in oklab, var(--sys-accent) 9%, transparent), transparent 75%);
+}
+
+.dark .noor-mode,
+.dark.noor-mode {
+  background-color: var(--sys-canvas);
+  color: var(--sys-canvas-text);
+  background-image: radial-gradient(circle at 50% -20%, color-mix(in oklab, var(--sys-accent) 12%, transparent), transparent 75%);
+}
+
+html[data-ui-style="classic"] .noor-mode {
+  background-color: #fdf8ee;
+  color: #451a03;
+  background-image: radial-gradient(circle at 50% -15%, rgba(245, 158, 11, 0.14), transparent 70%);
+}
+
+html[data-ui-style="classic"].dark .noor-mode {
+  background-color: #0c0a09;
+  color: #fef3c7;
+  background-image: radial-gradient(circle at 50% -15%, rgba(245, 158, 11, 0.16), transparent 70%);
+}
+
+.islamic-pattern {
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--sys-canvas-text) 5%, transparent) 1px, transparent 0);
+  background-size: 28px 28px;
+}
+
+html[data-ui-style="classic"] .islamic-pattern {
+  background-image: radial-gradient(circle at 1px 1px, rgba(180, 83, 9, 0.08) 1px, transparent 0);
+  background-size: 28px 28px;
+}
+
+html[data-ui-style="classic"].dark .islamic-pattern {
+  background-image: radial-gradient(circle at 1px 1px, rgba(245, 158, 11, 0.08) 1px, transparent 0);
+  background-size: 28px 28px;
+}
+
+html[data-ui-style="classic"] .noor-mode.islamic-pattern {
+  background-image:
+    radial-gradient(circle at 50% -15%, rgba(245, 158, 11, 0.14), transparent 70%),
+    radial-gradient(circle at 1px 1px, rgba(180, 83, 9, 0.08) 1px, transparent 0);
+  background-size: 100% 100%, 28px 28px;
+}
+
+html[data-ui-style="classic"].dark .noor-mode.islamic-pattern {
+  background-image:
+    radial-gradient(circle at 50% -15%, rgba(245, 158, 11, 0.16), transparent 70%),
+    radial-gradient(circle at 1px 1px, rgba(245, 158, 11, 0.08) 1px, transparent 0);
+  background-size: 100% 100%, 28px 28px;
+}
+
+.spiritual-bg {
+  background-color: var(--sys-canvas);
+  color: var(--sys-canvas-text);
+  background-image: radial-gradient(circle at 50% 50%, color-mix(in oklab, var(--sys-accent) 6%, transparent) 0%, transparent 70%);
+  background-size: 100% 100%;
+}
+
+.quran-bg {
+  background-image: radial-gradient(circle at center, color-mix(in oklab, var(--sys-accent) 4%, transparent) 0%, transparent 65%);
+}
+
+.islamic-border {
+  border: 1px solid var(--sys-border-strong);
+}
+
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--sys-accent) 42%, transparent) transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 8px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--sys-accent) 36%, transparent);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--sys-accent) 60%, transparent);
+  background-clip: padding-box;
+}
+
+/* Dynamic Viewport Height Fix */
+.min-h-screen-dynamic {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.h-screen-dynamic {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* AI Chat Stability */
+.message-bubble {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  contain: layout;
+  min-height: 1.5em;
+  max-width: 100%;
+}
+
+.prose {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.prose a,
+.prose code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.prose table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.prose pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.prose img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Expanded View for Sections - System Token Driven */
+.expanded-view {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 1000 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  margin: 0 !important;
+  padding: 1rem !important;
+  background: var(--sys-canvas) !important;
+  color: var(--sys-canvas-text) !important;
+  overflow-y: auto;
+}
+
+@media (min-width: 768px) {
+  .expanded-view {
+    padding: 3rem !important;
+  }
+}
+
+/* Battery-safe decorative helpers (static/non-looping) */
+.animate-shimmer {
+  background-position: 0 0;
+}
+
+.animate-float {
+  transform: none;
+}

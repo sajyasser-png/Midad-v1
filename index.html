@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ar" dir="rtl" class="system">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" id="dynamic-theme-color" content="#ffffff" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="مداد الرحمن" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <title>مداد الرحمن</title>
+    <meta name="description" content="تطبيق متطور لترتيل القرآن الكريم وتصحيح التلاوة باستخدام الذكاء الاصطناعي، مع دعم التلاوات البشرية والوضع الليلي." />
+    <meta property="og:title" content="مداد الرحمن" />
+    <meta property="og:description" content="تطبيق متطور لترتيل القرآن الكريم وتصحيح التلاوة باستخدام الذكاء الاصطناعي، مع دعم التلاوات البشرية والوضع الليلي." />
+    <script>
+      (function () {
+        try {
+          var saved = null;
+          var savedStyle = null;
+          try {
+            saved = localStorage.getItem('theme') || localStorage.getItem('themeMode');
+            savedStyle = localStorage.getItem('ui_style');
+          } catch (_) {}
+          var mode = (saved === 'light' || saved === 'dark' || saved === 'system') ? saved : 'system';
+          var uiStyle = (savedStyle === 'classic') ? 'classic' : 'system';
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = mode === 'dark' || (mode === 'system' && prefersDark);
+          var root = document.documentElement;
+          root.classList.remove('system', 'light', 'dark', 'classic-theme');
+          root.classList.add(mode);
+          if (isDark) root.classList.add('dark');
+          if (uiStyle === 'classic') root.classList.add('classic-theme');
+          root.setAttribute('data-ui-style', uiStyle);
+          root.style.colorScheme = mode === 'system' ? 'light dark' : mode;
+          if (mode === 'system') {
+            root.removeAttribute('data-theme');
+            root.setAttribute('data-system-theme', isDark ? 'dark' : 'light');
+          } else {
+            root.setAttribute('data-theme', mode);
+            root.removeAttribute('data-system-theme');
+          }
+          var meta = document.getElementById('dynamic-theme-color');
+          if (meta) {
+            if (uiStyle === 'classic') {
+              meta.setAttribute('content', isDark ? '#0c0a09' : '#fdf8ee');
+            } else {
+              meta.setAttribute('content', isDark ? '#121212' : '#ffffff');
+            }
+          }
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
