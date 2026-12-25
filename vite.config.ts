@@ -5,7 +5,11 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const buildId = process.env.BUILD_ID || Date.now().toString();
   return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -46,6 +50,10 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cacheId: 'midad-al-rahman-v2',
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//, /^\/robots\.txt$/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

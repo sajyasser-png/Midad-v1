@@ -6,6 +6,7 @@ import { TRANSLATIONS, QIRAAT } from '../constants';
 import { RecitationSettings } from '../types';
 import { useTheme, ThemeMode, UIStyle } from '../hooks/useTheme';
 import { PWAInstallButton } from './PWAInstallButton';
+import { forcePWASyncAndReload } from '../lib/pwaSync';
 
 interface SettingsPanelProps {
   show: boolean;
@@ -560,6 +561,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
 
             <PWAInstallButton variant="full" />
+
+            <button
+              type="button"
+              onClick={() => void forcePWASyncAndReload()}
+              className="w-full flex items-center justify-center gap-2 p-3 bg-sys-accent-soft hover:bg-sys-accent/20 text-sys-accent rounded-xl border border-sys-accent-border transition-all text-xs font-bold active:scale-95"
+            >
+              <RefreshCw size={15} />
+              مزامنة التحديثات وتصفير الكاش (PWA)
+            </button>
 
             <button 
               onClick={onResetApp}

@@ -696,8 +696,10 @@ export interface WebSource {
 }
 
 export type AIMessage = {
+  id?: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
+  timestamp?: number;
   model?: string;
   thinking?: string;
   sources?: WebSource[];
@@ -720,15 +722,60 @@ export type AIConfig = {
   enableWebSearch?: boolean;
   enableDeepThinking?: boolean;
   allowProviderFallback?: boolean;
+  timeZone?: string;
+};
+
+export const getClientTimeZone = (): string => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+};
+
+export const isSafeHttpUrl = (rawUrl?: string | null): boolean => {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+export const normalizeConversationMessages = (msgs: AIMessage[]): AIMessage[] => {
+  const systemMsgs = msgs.filter((m) => m.role === 'system' && typeof m.content === 'string' && m.content.trim());
+  const nonSystem: AIMessage[] = [];
+
+  for (const m of msgs) {
+    if (!m || m.role === 'system') continue;
+    const text = (typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')).trim();
+    if (!text) continue;
+    if (nonSystem.length === 0 && m.role === 'assistant') {
+      // Skip welcome greeting before the first real user turn so role alternation starts with 'user'
+      continue;
+    }
+    if (nonSystem.length > 0 && nonSystem[nonSystem.length - 1].role === m.role) {
+      nonSystem[nonSystem.length - 1] = {
+        ...nonSystem[nonSystem.length - 1],
+        content: `${nonSystem[nonSystem.length - 1].content}\n\n${text}`,
+      };
+    } else {
+      nonSystem.push({ role: m.role, content: text });
+    }
+  }
+
+  return [...systemMsgs, ...nonSystem];
 };
 
 const BASE_SYSTEM_INSTRUCTION = `
 تعليمات هامة للنموذج:
 1. تجنب التكرار: لا تكرر المعلومات التي سبق ذكرها في المحادثة أو ضمن نفس الإجابة.
-2. العمق والتفصيل: استخدم خوارزميات متقدمة لتقديم شروحات معمقة ومفصلة وشاملة. تجاوز الإجابات السطحية.
+2. العمق والتفصيل: استخدم أسلوباً منهجياً معمقاً ومفصلاً وشاملاً يتجاوز الإجابات السطحية.
 3. الحفاظ على السياق: حافظ دائماً على سياق المحادثة كاملاً، حتى لو تغير النموذج. ابنِ على النقاط السابقة.
-4. الدقة والضبط: قدم أوصافاً ومعلومات دقيقة ومضبوطة في جميع الأوقات.
-5. الأسلوب الروحاني والعلمي: حافظ على أسلوب محترم وروحاني وعلمي يليق بتطبيق قرآني.
+4. الدقة والضبط الزمني: اعتمد دائماً الوقت والتاريخ الهجري والميلادي اللحظي المرفق من النظام عند سؤالك عن تاريخ اليوم أو الوقت الحالي، ولا تخمن أو تخترع تواريخ قديمة.
+5. التنظيم والقراءة المريحة: اكتب بفقرات واضحة ومنفصلة بسطر فارغ، مع مسافة طبيعية بعد علامات الترقيم وتنسيق Markdown منظم.
+6. الأسلوب الروحاني والعلمي: حافظ على أسلوب محترم وروحاني وعلمي يليق بتطبيق قرآني.
 `;
 
 const extractThinkTags = (rawText: string): { content: string; thinking?: string } => {
@@ -757,17 +804,42 @@ export const callAIWithFailover = async (preferredProvider: AIProviderKey, messa
   return await callAI(preferredProvider, enhancedMessages, customModel, config);
 };
 
-export const callAI = async (provider: AIProviderKey, messages: AIMessage[], customModel?: string, config?: AIConfig): Promise<AIResponse> => {
-  const providerConfig = AI_PROVIDERS[provider] as any;
-  const apiKey = getApiKey(provider);
-  const rawModel = customModel || providerConfig.defaultModel;
-  const model = provider === 'gemini' ? sanitizeGeminiModel(rawModel, 'text') : rawModel;
+const RETRYABLE_API_STATUSES = new Set([404, 502, 503, 504]);
 
-  if (provider === 'gemini') {
-    const response = await fetch('/api/gemini/generate', {
+const fetchWithApiRetry = async (url: string, init: RequestInit, retries = 2): Promise<Response> => {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const response = await fetch(url, { ...init, cache: 'no-store' });
+      if (!RETRYABLE_API_STATUSES.has(response.status) || attempt === retries) {
+        return response;
+      }
+      // Consume body before retrying to free connection
+      await response.text().catch(() => {});
+    } catch (err) {
+      lastError = err;
+      if (attempt === retries) throw err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 350 : 800));
+  }
+  throw lastError instanceof Error ? lastError : new Error('Failed to reach API endpoint');
+};
+
+export const callAI = async (provider: AIProviderKey, messages: AIMessage[], customModel?: string, config?: AIConfig): Promise<AIResponse> => {
+  const safeProvider: AIProviderKey = (provider && AI_PROVIDERS[provider]) ? provider : 'gemini';
+  const providerConfig = AI_PROVIDERS[safeProvider] as any;
+  const apiKey = getApiKey(safeProvider);
+  const rawModel = customModel || providerConfig.defaultModel;
+  const model = safeProvider === 'gemini' ? sanitizeGeminiModel(rawModel, 'text') : rawModel;
+
+  const normalizedMessages = normalizeConversationMessages(messages);
+  const clientTimeZone = config?.timeZone || getClientTimeZone();
+
+  if (safeProvider === 'gemini') {
+    const response = await fetchWithApiRetry('/api/gemini/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey, model, messages, config })
+      body: JSON.stringify({ apiKey, model, messages: normalizedMessages, config, clientTimeZone })
     });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
@@ -792,8 +864,8 @@ export const callAI = async (provider: AIProviderKey, messages: AIMessage[], cus
     };
   }
 
-  const systemMessages = messages.filter(m => m.role === 'system');
-  const otherMessages = messages.filter(m => m.role !== 'system');
+  const systemMessages = normalizedMessages.filter(m => m.role === 'system');
+  const otherMessages = normalizedMessages.filter(m => m.role !== 'system');
 
   if (otherMessages.length === 0) {
     otherMessages.push({ role: 'user', content: 'مرحباً' });
@@ -841,9 +913,10 @@ export const callAI = async (provider: AIProviderKey, messages: AIMessage[], cus
     max_tokens: config?.maxOutputTokens,
     enableWebSearch: !!config?.enableWebSearch,
     enableDeepThinking: !!config?.enableDeepThinking,
+    clientTimeZone,
   };
 
-  const response = await fetch(`/api/proxy/${provider}`, {
+  const response = await fetchWithApiRetry(`/api/proxy/${encodeURIComponent(safeProvider)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(requestBody)
@@ -904,8 +977,9 @@ export const callAIStream = async (
   onChunk?: (chunk: string) => void,
   onMeta?: (meta: { thinking?: string; sources?: WebSource[]; searchQueries?: string[]; model?: string }) => void
 ): Promise<AIResponse> => {
-  if (provider !== 'gemini') {
-    const result = await callAI(provider, messages, customModel, config);
+  const safeProvider: AIProviderKey = (provider && AI_PROVIDERS[provider]) ? provider : 'gemini';
+  if (safeProvider !== 'gemini') {
+    const result = await callAI(safeProvider, messages, customModel, config);
     if (onMeta && (result.thinking || result.sources || result.searchQueries || result.model)) {
       onMeta({
         thinking: config?.enableDeepThinking ? result.thinking : undefined,
@@ -924,13 +998,40 @@ export const callAIStream = async (
   const model = sanitizeGeminiModel(customModel || providerConfig.defaultModel, 'text');
   const apiKey = getApiKey('gemini');
 
-  const response = await fetch('/api/gemini/stream', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ apiKey, model, messages, config })
-  });
+  const normalizedMessages = normalizeConversationMessages(messages);
+  const clientTimeZone = config?.timeZone || getClientTimeZone();
+
+  const fallbackToNonStreamingGemini = async (): Promise<AIResponse> => {
+    const result = await callAI('gemini', normalizedMessages, model, config);
+    if (onMeta && (result.thinking || result.sources || result.searchQueries || result.model)) {
+      onMeta({
+        thinking: config?.enableDeepThinking ? result.thinking : undefined,
+        sources: config?.enableWebSearch ? result.sources : undefined,
+        searchQueries: config?.enableWebSearch ? result.searchQueries : undefined,
+        model: result.model,
+      });
+    }
+    if (result.content && onChunk) {
+      onChunk(result.content);
+    }
+    return result;
+  };
+
+  let response: Response;
+  try {
+    response = await fetchWithApiRetry('/api/gemini/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey, model, messages: normalizedMessages, config, clientTimeZone })
+    });
+  } catch {
+    return await fallbackToNonStreamingGemini();
+  }
 
   if (!response.ok) {
+    if (RETRYABLE_API_STATUSES.has(response.status)) {
+      return await fallbackToNonStreamingGemini();
+    }
     const err = await response.json().catch(() => ({}));
     throw new Error(err.error || response.statusText || "Failed to connect to stream");
   }
@@ -1003,6 +1104,10 @@ export const callAIStream = async (
         }
       }
     }
+  }
+
+  if (!fullContent.trim()) {
+    return await fallbackToNonStreamingGemini();
   }
 
   return {

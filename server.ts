@@ -110,6 +110,334 @@ async function validateExternalHttpsUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
+export interface LiveDateTimeSnapshot {
+  timeZone: string;
+  weekdayAr: string;
+  gregorianDateAr: string;
+  gregorianIsoDate: string;
+  hijriDateAr: string;
+  time12Ar: string;
+  time24: string;
+  utcIso: string;
+  epochMs: number;
+}
+
+function resolveSafeTimeZone(rawTimeZone?: string): string {
+  const candidate = typeof rawTimeZone === "string" ? rawTimeZone.trim() : "";
+  if (candidate && candidate.length <= 80 && /^[A-Za-z0-9_+\-/]+$/.test(candidate)) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: candidate });
+      return candidate;
+    } catch {
+      // fall through to default
+    }
+  }
+  return "UTC";
+}
+
+function getLiveDateTimeSnapshot(rawTimeZone?: string): LiveDateTimeSnapshot {
+  const now = new Date();
+  const timeZone = resolveSafeTimeZone(rawTimeZone);
+
+  const weekdayAr = new Intl.DateTimeFormat("ar-SA", {
+    timeZone,
+    weekday: "long",
+  }).format(now);
+
+  const gregorianDateAr = new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", {
+    timeZone,
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(now);
+
+  const hijriDateAr = new Intl.DateTimeFormat("ar-SA-u-ca-islamic-umalqura-nu-latn", {
+    timeZone,
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(now);
+
+  const isoParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const y = isoParts.find((p) => p.type === "year")?.value || "";
+  const m = isoParts.find((p) => p.type === "month")?.value || "";
+  const d = isoParts.find((p) => p.type === "day")?.value || "";
+  const gregorianIsoDate = `${y}-${m}-${d}`;
+
+  const timeParts24 = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  const hh24 = timeParts24.find((p) => p.type === "hour")?.value || "00";
+  const mm24 = timeParts24.find((p) => p.type === "minute")?.value || "00";
+  const ss24 = timeParts24.find((p) => p.type === "second")?.value || "00";
+  const normalizedHh24 = hh24 === "24" ? "00" : hh24;
+  const time24 = `${normalizedHh24}:${mm24}:${ss24}`;
+
+  const hNum = Number(normalizedHh24);
+  const ampmAr = hNum >= 12 ? "م" : "ص";
+  const h12 = String(hNum % 12 || 12).padStart(2, "0");
+  const time12Ar = `${h12}:${mm24}:${ss24} ${ampmAr}`;
+
+  return {
+    timeZone,
+    weekdayAr,
+    gregorianDateAr,
+    gregorianIsoDate,
+    hijriDateAr,
+    time12Ar,
+    time24,
+    utcIso: now.toISOString(),
+    epochMs: now.getTime(),
+  };
+}
+
+function appendLiveDateTimeContext(systemInstruction: string | undefined, rawTimeZone?: string): string {
+  const snap = getLiveDateTimeSnapshot(rawTimeZone);
+  const base = systemInstruction ? `${systemInstruction.trim()}\n\n` : "";
+  return (
+    `${base}=== الوقت والتاريخ اللحظي الموثق (Live Authoritative Date & Time) ===\n` +
+    `- اليوم: ${snap.weekdayAr}\n` +
+    `- التاريخ الميلادي: ${snap.gregorianDateAr} (${snap.gregorianIsoDate})\n` +
+    `- التاريخ الهجري (أم القرى): ${snap.hijriDateAr}\n` +
+    `- الوقت الحالي (${snap.timeZone}): ${snap.time12Ar} (${snap.time24})\n` +
+    `- التوقيت العالمي (UTC): ${snap.utcIso}\n` +
+    `تعليمات إلزامية للوقت والتاريخ:\n` +
+    `- اعتمد هذه البيانات اللحظية الموثقة دائماً عند سؤالك عن تاريخ اليوم أو الوقت الحالي أو التاريخ الهجري والميلادي.\n` +
+    `- يُمنع منعاً باتاً تخمين أو اختلاق تواريخ قديمة (مثل عام 2024).\n` +
+    `- عند تنسيق إجابتك، افصل بين الفقرات بسطر فارغ واضح لتكون مريحة وسهلة القراءة بالعربية.`
+  );
+}
+
+function isSafePublicHttpUrlString(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function extractUrlsFromText(text: string, limit: number = 3): string[] {
+  if (!text || typeof text !== "string") return [];
+  const matches = text.match(/https?:\/\/[^\s<>"')\]،؛]+/gi) || [];
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const raw of matches) {
+    const cleaned = raw.replace(/[.,;:!?)]+$/, "").trim();
+    if (!isSafePublicHttpUrlString(cleaned) || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    urls.push(cleaned);
+    if (urls.length >= limit) break;
+  }
+  return urls;
+}
+
+async function validateExternalWebUrl(rawUrl: string): Promise<URL> {
+  if (!rawUrl || typeof rawUrl !== "string" || rawUrl.length > 2048) {
+    throw new Error("Invalid external URL");
+  }
+  const parsed = new URL(rawUrl.trim());
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Only HTTP/HTTPS URLs are allowed");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("URL credentials are not allowed");
+  }
+  const rawHost = parsed.hostname.toLowerCase();
+  const host = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".arpa") ||
+    host === "metadata.google.internal"
+  ) {
+    throw new Error("Blocked internal hostname");
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrReservedIp(host)) {
+      throw new Error("Blocked private IP address");
+    }
+    return parsed;
+  }
+  const records = await dns.lookup(host, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error("Hostname resolution failed");
+  }
+  for (const record of records) {
+    if (isPrivateOrReservedIp(record.address)) {
+      throw new Error("Hostname resolves to private or reserved IP");
+    }
+  }
+  return parsed;
+}
+
+export interface FetchedWebPage {
+  url: string;
+  title: string;
+  excerpt: string;
+}
+
+function extractReadableTextFromHtml(html: string, maxChars: number = 3000): { title: string; excerpt: string } {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? stripHtmlTags(titleMatch[1]).slice(0, 180) : "";
+
+  const metaDescMatch =
+    html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["'][^>]*>/i) ||
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["'][^>]*>/i);
+  const metaDesc = metaDescMatch ? decodeHtmlEntities(metaDescMatch[1]).trim() : "";
+
+  const cleaned = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<header[\s\S]*?<\/header>/gi, " ")
+    .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<head[\s\S]*?<\/head>/gi, " ")
+    .replace(/<\/(p|div|li|h[1-6]|tr|br|section|article)>/gi, "\n")
+    .replace(/<[^>]*>/g, " ");
+
+  const bodyText = decodeHtmlEntities(cleaned)
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim();
+
+  const combined = metaDesc && !bodyText.startsWith(metaDesc) ? `${metaDesc}\n${bodyText}` : bodyText;
+  return {
+    title,
+    excerpt: combined.slice(0, maxChars).trim(),
+  };
+}
+
+async function fetchSafeWebPageText(
+  rawUrl: string,
+  maxBytes: number = 512 * 1024,
+  maxChars: number = 3000
+): Promise<FetchedWebPage> {
+  let currentUrl = await validateExternalWebUrl(rawUrl);
+  let response: Response | null = null;
+
+  for (let redirects = 0; redirects < 3; redirects++) {
+    const res = await fetch(currentUrl.toString(), {
+      redirect: "manual",
+      signal: AbortSignal.timeout(6000),
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; MidadAlRahman-WebFetch/1.0)",
+        "Accept": "text/html,application/xhtml+xml,text/plain,application/json;q=0.9",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+      },
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) throw new Error("Invalid redirect response");
+      const nextUrl = new URL(location, currentUrl).toString();
+      currentUrl = await validateExternalWebUrl(nextUrl);
+      continue;
+    }
+
+    response = res;
+    break;
+  }
+
+  if (!response) throw new Error("Too many redirects");
+  if (!response.ok) throw new Error(`Upstream status ${response.status}`);
+
+  const rawType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const isAllowedText =
+    rawType.startsWith("text/") ||
+    rawType === "application/xhtml+xml" ||
+    rawType === "application/json" ||
+    rawType === "application/xml" ||
+    rawType === "";
+  if (!isAllowedText) {
+    throw new Error("Unsupported content type for web fetch");
+  }
+
+  const contentLengthHeader = Number(response.headers.get("content-length") || 0);
+  if (contentLengthHeader > maxBytes) {
+    throw new Error("Page exceeds size limit");
+  }
+
+  const reader = response.body?.getReader();
+  let rawText = "";
+  if (!reader) {
+    const arr = await response.arrayBuffer();
+    if (arr.byteLength > maxBytes) throw new Error("Page exceeds size limit");
+    rawText = Buffer.from(arr).toString("utf-8");
+  } else {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+        chunks.push(value);
+      }
+    }
+    rawText = Buffer.concat(chunks).toString("utf-8");
+  }
+
+  if (rawType === "text/plain" || rawType === "application/json") {
+    return {
+      url: currentUrl.toString(),
+      title: currentUrl.hostname,
+      excerpt: rawText.trim().slice(0, maxChars),
+    };
+  }
+
+  const extracted = extractReadableTextFromHtml(rawText, maxChars);
+  return {
+    url: currentUrl.toString(),
+    title: extracted.title || currentUrl.hostname,
+    excerpt: extracted.excerpt,
+  };
+}
+
+function normalizeTurnOrder(messages: Array<{ role: string; content: any }>): Array<{ role: "user" | "assistant"; content: string }> {
+  const cleaned: Array<{ role: "user" | "assistant"; content: string }> = [];
+  for (const m of messages) {
+    if (!m || m.role === "system") continue;
+    const role: "user" | "assistant" = m.role === "assistant" || m.role === "model" ? "assistant" : "user";
+    const text = (typeof m.content === "string" ? m.content : JSON.stringify(m.content || "")).trim();
+    if (!text) continue;
+    if (cleaned.length === 0 && role === "assistant") {
+      // Skip leading assistant welcome message before the first user turn
+      continue;
+    }
+    if (cleaned.length > 0 && cleaned[cleaned.length - 1].role === role) {
+      cleaned[cleaned.length - 1].content += `\n\n${text}`;
+    } else {
+      cleaned.push({ role, content: text });
+    }
+  }
+  if (cleaned.length === 0) {
+    cleaned.push({ role: "user", content: "مرحباً" });
+  }
+  return cleaned;
+}
+
 async function fetchSafeExternalMedia(
   rawUrl: string,
   kind: "image" | "audio",
@@ -331,7 +659,7 @@ function buildShortKeywordQuery(query: string): string {
 }
 
 function isTimeSensitiveOrNewsQuery(query: string): boolean {
-  return /أخبار|اخبار|اليوم|الآن|الان|عاجل|أسعار|اسعار|سعر|طقس|نتيجة|مباراة|تحديث|تحديثات|جديد|news|today|latest|breaking|price|weather|score|update|updates|2025|2026/i.test(query);
+  return /أخبار|اخبار|اليوم|الآن|الان|تاريخ|التاريخ|وقت|الوقت|الساعة|ساعة|هجري|ميلادي|عاجل|أسعار|اسعار|سعر|طقس|نتيجة|مباراة|تحديث|تحديثات|جديد|news|today|date|time|hijri|gregorian|latest|breaking|price|weather|score|update|updates|2025|2026|2027/i.test(query);
 }
 
 function hasKeywordRelevance(item: WebSearchResult, shortQuery: string): boolean {
@@ -562,11 +890,9 @@ async function startServer() {
   const isProd =
     process.env.NODE_ENV === "production" ||
     Boolean(process.argv[1] && process.argv[1].includes("server.cjs"));
-  const PORT = process.env.DEFAULT_APP_PORT
-    ? Number(process.env.DEFAULT_APP_PORT)
-    : isProd && process.env.PORT
-      ? Number(process.env.PORT)
-      : 3000;
+  const PORT = isProd
+    ? Number(process.env.PORT || process.env.DEFAULT_APP_PORT || 3000)
+    : Number(process.env.DEFAULT_APP_PORT || 3000);
 
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -623,6 +949,9 @@ async function startServer() {
   rateCleanupTimer.unref();
 
   app.use("/api", (req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     if (req.path === "/health") return next();
     const clientIp = req.ip || req.socket.remoteAddress || "unknown";
     const now = Date.now();
@@ -828,6 +1157,12 @@ async function startServer() {
     }
   });
 
+  // Live Authoritative Date & Time Endpoint (Gregorian + Hijri Umm al-Qura)
+  app.get("/api/time", (req, res) => {
+    const tz = typeof req.query.tz === "string" ? req.query.tz : undefined;
+    return res.json(getLiveDateTimeSnapshot(tz));
+  });
+
   // Real Live Web Search Endpoint
   app.post("/api/search", async (req, res) => {
     const { query } = req.body || {};
@@ -842,12 +1177,36 @@ async function startServer() {
     }
   });
 
-  // Helper to build Gemini config following Gemini 3/4 & grounding rules
+  // Hardened SSRF-Protected Web Fetch Endpoint
+  app.post("/api/fetch", async (req, res) => {
+    const { url } = req.body || {};
+    if (!url || typeof url !== "string" || !url.trim()) {
+      return res.status(400).json({ error: "URL is required" });
+    }
+    try {
+      const page = await fetchSafeWebPageText(url.trim(), 512 * 1024, 4000);
+      return res.json(page);
+    } catch (e: any) {
+      const msg = e?.message || "";
+      const isClientErr =
+        msg.includes("Invalid") ||
+        msg.includes("HTTP") ||
+        msg.includes("Blocked") ||
+        msg.includes("credentials") ||
+        msg.includes("Unsupported");
+      return res.status(isClientErr ? 400 : 502).json({
+        error: isClientErr ? "Blocked or invalid URL" : "Failed to fetch web page",
+      });
+    }
+  });
+
+  // Helper to build Gemini config following Gemini 3/4 & grounding rules (web search + web fetch/urlContext)
   function buildGeminiConfig(
     currentModel: string,
     systemInstruction: string | undefined,
     config: any,
-    useNativeGoogleSearch: boolean = false
+    useNativeGoogleSearch: boolean = false,
+    includeUrlContext: boolean = true
   ) {
     const isGemini4 = currentModel.startsWith("gemini-4");
     const isGemini3Or4 = currentModel.startsWith("gemini-3") || isGemini4;
@@ -865,9 +1224,13 @@ async function startServer() {
       geminiConfig.temperature = config.temperature;
     }
 
-    // Do NOT combine responseMimeType with googleSearch
+    // Do NOT combine responseMimeType with googleSearch/urlContext
     if (useNativeGoogleSearch && config?.enableWebSearch && !isJsonOutput && !isGemma) {
-      geminiConfig.tools = [{ googleSearch: {} }];
+      const tools: any[] = [{ googleSearch: {} }];
+      if (includeUrlContext) {
+        tools.push({ urlContext: {} });
+      }
+      geminiConfig.tools = tools;
     }
 
     if (config?.enableDeepThinking && !isJsonOutput && !isGemma && isGemini3Or4) {
@@ -906,12 +1269,31 @@ async function startServer() {
     const sources: WebSearchResult[] = [];
     for (const chunk of groundingChunks) {
       const uri = chunk?.web?.uri;
-      if (uri && !seen.has(uri)) {
+      if (uri && isSafePublicHttpUrlString(uri) && !seen.has(uri)) {
         seen.add(uri);
         sources.push({
           title: chunk?.web?.title || uri,
           url: uri,
           snippet: "",
+        });
+      }
+    }
+
+    const urlMetaList = candidate?.urlContextMetadata?.urlMetadata || [];
+    for (const um of urlMetaList) {
+      const uri = um?.retrievedUrl;
+      if (uri && isSafePublicHttpUrlString(uri) && !seen.has(uri)) {
+        seen.add(uri);
+        sources.push({
+          title: (() => {
+            try {
+              return new URL(uri).hostname;
+            } catch {
+              return uri;
+            }
+          })(),
+          url: uri,
+          snippet: "تم جلب محتوى الصفحة عبر أداة Web Fetch",
         });
       }
     }
@@ -931,18 +1313,31 @@ async function startServer() {
   function appendWebSearchToGeminiSystem(
     systemInstruction: string | undefined,
     searchQuery: string,
-    webSources: WebSearchResult[]
+    webSources: WebSearchResult[],
+    fetchedPages: FetchedWebPage[] = []
   ): string {
     const base = systemInstruction ? `${systemInstruction}\n\n` : "";
+    const parts: string[] = [];
+
     if (webSources.length > 0) {
       const formatted = webSources
         .map((s, idx) => `[${idx + 1}] ${s.title}\nالرابط: ${s.url}\nالملخص: ${s.snippet || "—"}`)
         .join("\n\n");
+      parts.push(`=== نتائج بحث الويب الحية للاستعلام: "${searchQuery}" ===\n${formatted}`);
+    }
+
+    if (fetchedPages.length > 0) {
+      const formattedPages = fetchedPages
+        .map((p, idx) => `[صفحة مجلوبة ${idx + 1}] ${p.title}\nالرابط: ${p.url}\nالمحتوى:\n${p.excerpt}`)
+        .join("\n\n---\n\n");
+      parts.push(`=== محتوى الصفحات المجلوبة (Web Fetch) ===\n${formattedPages}`);
+    }
+
+    if (parts.length > 0) {
       return (
-        `${base}=== نتائج بحث الويب الحية للاستعلام: "${searchQuery}" ===\n` +
-        `${formatted}\n` +
+        `${base}${parts.join("\n\n")}\n\n` +
         `=== تعليمات التوثيق ===\n` +
-        `- استند إلى نتائج البحث الحية أعلاه عند الحاجة ووثّق إجابتك بالروابط الفعلية بصيغة Markdown مثل [العنوان](الرابط) دون اختلاق روابط.`
+        `- استند إلى نتائج البحث ومحتوى الصفحات المجلوبة أعلاه ووثّق إجابتك بالروابط الفعلية بصيغة Markdown مثل [العنوان](الرابط) دون اختلاق روابط.`
       );
     }
     return `${base}[ملاحظة: أُجري بحث ويب حي عن "${searchQuery}"؛ أجب بدقة وأمانة علمية دون اختلاق مصادر.]`;
@@ -951,52 +1346,95 @@ async function startServer() {
   function appendNativeGoogleSearchDirective(systemInstruction: string | undefined): string {
     const base = systemInstruction ? `${systemInstruction}\n\n` : "";
     return (
-      `${base}[تعليمات البحث في الويب]: تم تفعيل أداة البحث المباشر في الويب (Google Search) لهذا الطلب. ` +
-      `استخدم أداة Google Search للتحقق من أحدث المعلومات والأخبار والأحداث الجارية وتوثيق إجابتك بمصادر دقيقة ومحدّثة، ولا تقل أبداً أنه لا يمكنك الوصول إلى الإنترنت أو البحث في الويب.`
+      `${base}[تعليمات البحث وجلب الويب]: تم تفعيل أداتي البحث المباشر في الويب (Google Search) وقراءة الروابط (URL Context / Web Fetch) لهذا الطلب. ` +
+      `استخدم Google Search للتحقق من أحدث المعلومات والأخبار والأحداث الجارية، واستخدم URL Context لجلب وقراءة أي رابط يذكره المستخدم أو تحتاج إلى تدقيق محتواه. ` +
+      `وثّق إجابتك بمصادر دقيقة ومحدّثة، ولا تقل أبداً أنه لا يمكنك الوصول إلى الإنترنت أو البحث في الويب.`
     );
   }
 
-  // Gemini Text Generate Endpoint (Single-shot execution with native Google Search + clean fallback)
+  async function runWebSearchAndFetchBackup(userText: string): Promise<{ results: WebSearchResult[]; query: string; fetchedPages: FetchedWebPage[] }> {
+    const explicitUrls = extractUrlsFromText(userText, 2);
+    const searchData = await performWebSearch(userText).catch((searchErr) => {
+      console.warn("[WebSearch] Backup warning:", searchErr);
+      return { results: [] as WebSearchResult[], query: userText.slice(0, 100) };
+    });
+
+    const candidateUrls = Array.from(
+      new Set([
+        ...explicitUrls,
+        ...searchData.results.slice(0, explicitUrls.length > 0 ? 1 : 2).map((r) => r.url),
+      ])
+    )
+      .filter((u) => isSafePublicHttpUrlString(u))
+      .slice(0, 2);
+
+    const fetchedSettled = await Promise.allSettled(
+      candidateUrls.map((url) => fetchSafeWebPageText(url, 512 * 1024, 2000))
+    );
+    const fetchedPages: FetchedWebPage[] = [];
+    for (const item of fetchedSettled) {
+      if (item.status === "fulfilled" && item.value.excerpt) {
+        fetchedPages.push(item.value);
+      }
+    }
+
+    const mergedResults = [...searchData.results];
+    const seen = new Set(mergedResults.map((r) => r.url));
+    for (const page of fetchedPages) {
+      if (!seen.has(page.url)) {
+        seen.add(page.url);
+        mergedResults.unshift({
+          title: page.title || page.url,
+          url: page.url,
+          snippet: page.excerpt.slice(0, 220),
+        });
+      }
+    }
+
+    return { results: mergedResults.slice(0, 6), query: searchData.query, fetchedPages };
+  }
+
+  // Gemini Text Generate Endpoint (Live Hijri/Gregorian time + native Google Search & URL Context + clean fallback)
   app.post("/api/gemini/generate", async (req, res) => {
-    const { apiKey, model, messages, config, prompt } = req.body || {};
+    const { apiKey, model, messages, config, prompt, clientTimeZone } = req.body || {};
     const finalKey = getFinalKey(apiKey);
 
     if (!finalKey) return res.status(401).json({ error: "Gemini API key is missing" });
 
     const requestedModel = normalizeGeminiModel(model, "text");
     const safeMessages = Array.isArray(messages) ? messages : [{ role: "user", content: String(prompt || "") }];
-    const baseSystemInstruction =
+    const rawSystemInstruction =
       safeMessages
         .filter((m: any) => m.role === "system")
         .map((m: any) => m.content)
         .join("\n\n") || config?.systemInstruction;
 
-    const nonSystem = safeMessages.filter((m: any) => m.role !== "system");
-    if (nonSystem.length === 0) {
-      nonSystem.push({ role: "user", content: "مرحباً" });
-    }
+    const tz = clientTimeZone || config?.timeZone;
+    const baseSystemInstruction = appendLiveDateTimeContext(rawSystemInstruction, tz);
 
-    const baseContents = nonSystem.map((m: any) => ({
+    const normalizedTurns = normalizeTurnOrder(safeMessages);
+    const baseContents = normalizedTurns.map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }],
+      parts: [{ text: m.content }],
     }));
 
     const isWebSearchEnabled = Boolean(config?.enableWebSearch && config?.responseMimeType !== "application/json");
-    const lastUserText = String(nonSystem[nonSystem.length - 1]?.content || "");
+    const lastUserText = String(normalizedTurns[normalizedTurns.length - 1]?.content || "");
     const backupSearchPromise = isWebSearchEnabled
-      ? performWebSearch(lastUserText).catch((searchErr) => {
-          console.warn("[Generate] Live web search backup warning:", searchErr);
-          return { results: [] as WebSearchResult[], query: lastUserText.slice(0, 100) };
-        })
+      ? runWebSearchAndFetchBackup(lastUserText)
       : null;
 
-    const executeGeminiGenerate = async (targetModel: string, allowNativeSearch: boolean = true) => {
+    const executeGeminiGenerate = async (
+      targetModel: string,
+      allowNativeSearch: boolean = true,
+      includeUrlContext: boolean = true
+    ) => {
       const ai = createGeminiClient(finalKey);
       const isGemma = targetModel.startsWith("gemma-");
       const canUseNativeTool = isWebSearchEnabled && allowNativeSearch && !isGemma;
 
       let effectiveSystemInstruction = baseSystemInstruction;
-      let fallbackSearchData: { results: WebSearchResult[]; query: string } | null = null;
+      let fallbackSearchData: { results: WebSearchResult[]; query: string; fetchedPages: FetchedWebPage[] } | null = null;
 
       if (isWebSearchEnabled) {
         if (canUseNativeTool) {
@@ -1006,12 +1444,13 @@ async function startServer() {
           effectiveSystemInstruction = appendWebSearchToGeminiSystem(
             baseSystemInstruction,
             fallbackSearchData.query || lastUserText.slice(0, 100),
-            fallbackSearchData.results
+            fallbackSearchData.results,
+            fallbackSearchData.fetchedPages
           );
         }
       }
 
-      const geminiConfig = buildGeminiConfig(targetModel, effectiveSystemInstruction, config, canUseNativeTool);
+      const geminiConfig = buildGeminiConfig(targetModel, effectiveSystemInstruction, config, canUseNativeTool, includeUrlContext);
       const contentsForRun =
         isGemma && effectiveSystemInstruction
           ? [
@@ -1055,16 +1494,24 @@ async function startServer() {
     const fallbackModel = getGeminiFallbackModel(Boolean(config?.enableWebSearch));
     const safetyLiteModel = "gemini-3.1-flash-lite";
     try {
-      const result = await executeGeminiGenerate(requestedModel, true);
+      const result = await executeGeminiGenerate(requestedModel, true, true);
       return res.json(result);
     } catch (e: any) {
       if (isInvalidApiKeyError(e)) {
         return res.status(401).json({ error: formatGeminiUserError(e, usingCustomKey, "Invalid Gemini API key") });
       }
+      if (isWebSearchEnabled) {
+        try {
+          const noUrlCtxResult = await executeGeminiGenerate(requestedModel, true, false);
+          return res.json(noUrlCtxResult);
+        } catch {
+          // continue to fallback model
+        }
+      }
       if (requestedModel !== fallbackModel) {
         console.warn(`[Generate] Model ${requestedModel} failed (${e?.message || e}); falling back to ${fallbackModel}`);
         try {
-          const fallbackResult = await executeGeminiGenerate(fallbackModel, true);
+          const fallbackResult = await executeGeminiGenerate(fallbackModel, true, true);
           return res.json(fallbackResult);
         } catch (fallbackErr: any) {
           if (isInvalidApiKeyError(fallbackErr)) {
@@ -1072,7 +1519,7 @@ async function startServer() {
           }
           if (isWebSearchEnabled) {
             try {
-              const injectedResult = await executeGeminiGenerate(safetyLiteModel, false);
+              const injectedResult = await executeGeminiGenerate(safetyLiteModel, false, false);
               return res.json(injectedResult);
             } catch (injectedErr: any) {
               return res.status(500).json({ error: formatGeminiUserError(injectedErr, usingCustomKey, "Failed to generate content") });
@@ -1081,7 +1528,7 @@ async function startServer() {
           if (fallbackModel !== safetyLiteModel && requestedModel !== safetyLiteModel) {
             console.warn(`[Generate] Fallback ${fallbackModel} also failed (${fallbackErr?.message || fallbackErr}); trying ${safetyLiteModel}`);
             try {
-              const liteResult = await executeGeminiGenerate(safetyLiteModel, true);
+              const liteResult = await executeGeminiGenerate(safetyLiteModel, true, false);
               return res.json(liteResult);
             } catch (liteErr: any) {
               return res.status(500).json({ error: formatGeminiUserError(liteErr, usingCustomKey, "Failed to generate content") });
@@ -1091,9 +1538,9 @@ async function startServer() {
         }
       }
       if (isWebSearchEnabled) {
-        console.warn(`[Generate] Native Google Search on ${requestedModel} failed (${e?.message || e}); retrying with injected live web search on ${safetyLiteModel}`);
+        console.warn(`[Generate] Native Google Search on ${requestedModel} failed (${e?.message || e}); retrying with injected live web search & fetch on ${safetyLiteModel}`);
         try {
-          const injectedResult = await executeGeminiGenerate(safetyLiteModel, false);
+          const injectedResult = await executeGeminiGenerate(safetyLiteModel, false, false);
           return res.json(injectedResult);
         } catch (injectedErr: any) {
           return res.status(500).json({ error: formatGeminiUserError(injectedErr, usingCustomKey, "Failed to generate content") });
@@ -1102,7 +1549,7 @@ async function startServer() {
       if (requestedModel !== safetyLiteModel) {
         console.warn(`[Generate] Model ${requestedModel} failed (${e?.message || e}); falling back to ${safetyLiteModel}`);
         try {
-          const liteResult = await executeGeminiGenerate(safetyLiteModel, true);
+          const liteResult = await executeGeminiGenerate(safetyLiteModel, true, false);
           return res.json(liteResult);
         } catch (liteErr: any) {
           return res.status(500).json({ error: formatGeminiUserError(liteErr, usingCustomKey, "Failed to generate content") });
@@ -1112,46 +1559,46 @@ async function startServer() {
     }
   });
 
-  // Gemini Text Stream Endpoint (Single-shot execution with native Google Search + clean fallback)
+  // Gemini Text Stream Endpoint (Live Hijri/Gregorian time + native Google Search & URL Context + clean fallback)
   app.post("/api/gemini/stream", async (req, res) => {
-    const { apiKey, model, messages, config, prompt } = req.body || {};
+    const { apiKey, model, messages, config, prompt, clientTimeZone } = req.body || {};
     const finalKey = getFinalKey(apiKey);
     if (!finalKey) return res.status(401).json({ error: "Gemini API key is missing" });
 
     const requestedModel = normalizeGeminiModel(model, "text");
     const safeMessages = Array.isArray(messages) ? messages : [{ role: "user", content: String(prompt || "") }];
-    const baseSystemInstruction =
+    const rawSystemInstruction =
       safeMessages
         .filter((m: any) => m.role === "system")
         .map((m: any) => m.content)
         .join("\n\n") || config?.systemInstruction;
 
-    const nonSystem = safeMessages.filter((m: any) => m.role !== "system");
-    if (nonSystem.length === 0) {
-      nonSystem.push({ role: "user", content: "مرحباً" });
-    }
+    const tz = clientTimeZone || config?.timeZone;
+    const baseSystemInstruction = appendLiveDateTimeContext(rawSystemInstruction, tz);
 
-    const baseContents = nonSystem.map((m: any) => ({
+    const normalizedTurns = normalizeTurnOrder(safeMessages);
+    const baseContents = normalizedTurns.map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }],
+      parts: [{ text: m.content }],
     }));
 
     const isWebSearchEnabled = Boolean(config?.enableWebSearch && config?.responseMimeType !== "application/json");
-    const lastUserText = String(nonSystem[nonSystem.length - 1]?.content || "");
+    const lastUserText = String(normalizedTurns[normalizedTurns.length - 1]?.content || "");
     const backupSearchPromise = isWebSearchEnabled
-      ? performWebSearch(lastUserText).catch((searchErr) => {
-          console.warn("[Stream] Live web search backup warning:", searchErr);
-          return { results: [] as WebSearchResult[], query: lastUserText.slice(0, 100) };
-        })
+      ? runWebSearchAndFetchBackup(lastUserText)
       : null;
 
-    const executeGeminiStream = async (targetModel: string, allowNativeSearch: boolean = true) => {
+    const executeGeminiStream = async (
+      targetModel: string,
+      allowNativeSearch: boolean = true,
+      includeUrlContext: boolean = true
+    ) => {
       const ai = createGeminiClient(finalKey);
       const isGemma = targetModel.startsWith("gemma-");
       const canUseNativeTool = isWebSearchEnabled && allowNativeSearch && !isGemma;
 
       let effectiveSystemInstruction = baseSystemInstruction;
-      let fallbackSearchData: { results: WebSearchResult[]; query: string } | null = null;
+      let fallbackSearchData: { results: WebSearchResult[]; query: string; fetchedPages: FetchedWebPage[] } | null = null;
 
       if (isWebSearchEnabled) {
         if (canUseNativeTool) {
@@ -1161,12 +1608,13 @@ async function startServer() {
           effectiveSystemInstruction = appendWebSearchToGeminiSystem(
             baseSystemInstruction,
             fallbackSearchData.query || lastUserText.slice(0, 100),
-            fallbackSearchData.results
+            fallbackSearchData.results,
+            fallbackSearchData.fetchedPages
           );
         }
       }
 
-      const geminiConfig = buildGeminiConfig(targetModel, effectiveSystemInstruction, config, canUseNativeTool);
+      const geminiConfig = buildGeminiConfig(targetModel, effectiveSystemInstruction, config, canUseNativeTool, includeUrlContext);
       const contentsForRun =
         isGemma && effectiveSystemInstruction
           ? [
@@ -1213,9 +1661,30 @@ async function startServer() {
         if (Array.isArray(gChunks)) {
           for (const gc of gChunks) {
             const uri = gc?.web?.uri;
-            if (uri && !seenSourceUrls.has(uri)) {
+            if (uri && isSafePublicHttpUrlString(uri) && !seenSourceUrls.has(uri)) {
               seenSourceUrls.add(uri);
               collectedSources.push({ title: gc?.web?.title || uri, url: uri, snippet: "" });
+            }
+          }
+        }
+
+        const urlMetaList = candidate?.urlContextMetadata?.urlMetadata;
+        if (Array.isArray(urlMetaList)) {
+          for (const um of urlMetaList) {
+            const uri = um?.retrievedUrl;
+            if (uri && isSafePublicHttpUrlString(uri) && !seenSourceUrls.has(uri)) {
+              seenSourceUrls.add(uri);
+              collectedSources.push({
+                title: (() => {
+                  try {
+                    return new URL(uri).hostname;
+                  } catch {
+                    return uri;
+                  }
+                })(),
+                url: uri,
+                snippet: "تم جلب محتوى الصفحة عبر أداة Web Fetch",
+              });
             }
           }
         }
@@ -1233,7 +1702,7 @@ async function startServer() {
       if (isWebSearchEnabled && collectedSources.length === 0 && backupSearchPromise) {
         const backup = fallbackSearchData || (await backupSearchPromise);
         for (const item of backup.results) {
-          if (item.url && !seenSourceUrls.has(item.url)) {
+          if (item.url && isSafePublicHttpUrlString(item.url) && !seenSourceUrls.has(item.url)) {
             seenSourceUrls.add(item.url);
             collectedSources.push(item);
           }
@@ -1270,15 +1739,25 @@ async function startServer() {
     };
 
     try {
-      await executeGeminiStream(requestedModel, true);
+      await executeGeminiStream(requestedModel, true, true);
     } catch (e: any) {
       if (res.headersSent || isInvalidApiKeyError(e)) {
         return sendStreamError(e);
       }
+      if (isWebSearchEnabled) {
+        try {
+          await executeGeminiStream(requestedModel, true, false);
+          return;
+        } catch (noUrlCtxErr: any) {
+          if (res.headersSent || isInvalidApiKeyError(noUrlCtxErr)) {
+            return sendStreamError(noUrlCtxErr);
+          }
+        }
+      }
       if (requestedModel !== fallbackModel) {
         console.warn(`[Stream] Model ${requestedModel} failed (${e?.message || e}); falling back to ${fallbackModel}`);
         try {
-          await executeGeminiStream(fallbackModel, true);
+          await executeGeminiStream(fallbackModel, true, true);
           return;
         } catch (fallbackErr: any) {
           if (res.headersSent || isInvalidApiKeyError(fallbackErr)) {
@@ -1286,7 +1765,7 @@ async function startServer() {
           }
           if (isWebSearchEnabled) {
             try {
-              await executeGeminiStream(safetyLiteModel, false);
+              await executeGeminiStream(safetyLiteModel, false, false);
               return;
             } catch (injectedErr: any) {
               return sendStreamError(injectedErr);
@@ -1295,7 +1774,7 @@ async function startServer() {
           if (fallbackModel !== safetyLiteModel && requestedModel !== safetyLiteModel) {
             console.warn(`[Stream] Fallback ${fallbackModel} failed (${fallbackErr?.message || fallbackErr}); trying ${safetyLiteModel}`);
             try {
-              await executeGeminiStream(safetyLiteModel, true);
+              await executeGeminiStream(safetyLiteModel, true, false);
               return;
             } catch (liteErr: any) {
               return sendStreamError(liteErr);
@@ -1305,9 +1784,9 @@ async function startServer() {
         }
       }
       if (isWebSearchEnabled) {
-        console.warn(`[Stream] Native Google Search on ${requestedModel} failed (${e?.message || e}); retrying with injected live web search on ${safetyLiteModel}`);
+        console.warn(`[Stream] Native Google Search on ${requestedModel} failed (${e?.message || e}); retrying with injected live web search & fetch on ${safetyLiteModel}`);
         try {
-          await executeGeminiStream(safetyLiteModel, false);
+          await executeGeminiStream(safetyLiteModel, false, false);
           return;
         } catch (injectedErr: any) {
           return sendStreamError(injectedErr);
@@ -1316,7 +1795,7 @@ async function startServer() {
       if (requestedModel !== safetyLiteModel) {
         console.warn(`[Stream] Model ${requestedModel} failed (${e?.message || e}); falling back to ${safetyLiteModel}`);
         try {
-          await executeGeminiStream(safetyLiteModel, true);
+          await executeGeminiStream(safetyLiteModel, true, false);
           return;
         } catch (liteErr: any) {
           return sendStreamError(liteErr);
@@ -1549,10 +2028,21 @@ async function startServer() {
 
     const finalKey = getEnvKey(apiKey) || serverKey;
 
-    if (provider === "pollinations_text") {
-      const curated = ["openai", "openai-fast", "deepseek-reasoning", "mistral", "llama", "qwen"];
+    if (provider === "pollinations_text" || provider === "pollinations") {
+      const isImage = provider === "pollinations";
+      const curated = isImage
+        ? ["flux", "turbo", "sana"]
+        : ["openai", "openai-fast", "deepseek-reasoning", "mistral", "llama", "qwen"];
+      const cacheKey = `__${provider}_models_cache`;
+      const cacheStore = ((globalThis as any)[cacheKey] ||= { models: null as string[] | null, expiresAt: 0 });
+      if (cacheStore.models && Date.now() < cacheStore.expiresAt) {
+        return res.status(200).json({ models: cacheStore.models });
+      }
+      const endpoint = isImage
+        ? "https://image.pollinations.ai/models"
+        : "https://text.pollinations.ai/models";
       try {
-        const resp = await fetch("https://text.pollinations.ai/models", { signal: AbortSignal.timeout(8000) });
+        const resp = await fetch(endpoint, { signal: AbortSignal.timeout(3500) });
         if (resp.ok) {
           const data: any = await resp.json();
           const live = Array.isArray(data)
@@ -1560,31 +2050,18 @@ async function startServer() {
             : data && typeof data === "object"
               ? Object.keys(data)
               : [];
-          return res.status(200).json({ models: Array.from(new Set([...curated, ...live])) });
+          const merged = Array.from(new Set([...curated, ...live]));
+          cacheStore.models = merged;
+          cacheStore.expiresAt = Date.now() + 10 * 60 * 1000;
+          return res.status(200).json({ models: merged });
         }
-      } catch (e) {
-        console.warn("Pollinations text models fetch failed, using curated:", (e as any)?.message || e);
+      } catch {
+        // Upstream timed out or unreachable — fall back cleanly to curated models
       }
-      return res.status(200).json({ models: Array.from(new Set(curated)) });
-    }
-
-    if (provider === "pollinations") {
-      const curated = ["flux", "turbo", "sana"];
-      try {
-        const resp = await fetch("https://image.pollinations.ai/models", { signal: AbortSignal.timeout(8000) });
-        if (resp.ok) {
-          const data: any = await resp.json();
-          const live = Array.isArray(data)
-            ? data.map((m: any) => (typeof m === "string" ? m : m?.name || m?.id)).filter(Boolean)
-            : data && typeof data === "object"
-              ? Object.keys(data)
-              : [];
-          return res.status(200).json({ models: Array.from(new Set([...curated, ...live])) });
-        }
-      } catch (e) {
-        console.warn("Pollinations image models fetch failed, using curated:", (e as any)?.message || e);
-      }
-      return res.status(200).json({ models: Array.from(new Set(curated)) });
+      const fallback = Array.from(new Set(curated));
+      cacheStore.models = fallback;
+      cacheStore.expiresAt = Date.now() + 10 * 60 * 1000;
+      return res.status(200).json({ models: fallback });
     }
 
     const geminiCuratedAll = [
@@ -2016,14 +2493,14 @@ async function startServer() {
         .filter((m: any) => m.role === "system")
         .map((m: any) => m.content)
         .join("\n\n");
-      const chatMsgs = payload.messages.filter((m: any) => m.role !== "system");
-      const contents = (chatMsgs.length > 0 ? chatMsgs : [{ role: "user", content: "مرحباً" }]).map((m: any) => ({
+      const chatMsgs = normalizeTurnOrder(payload.messages);
+      const contents = chatMsgs.map((m) => ({
         role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }],
+        parts: [{ text: m.content }],
       }));
 
       const fallbackGeminiModel = getGeminiFallbackModel(requiresWebSearch);
-      const runGeminiFallback = async (withNativeGoogleSearch: boolean) => {
+      const runGeminiFallback = async (withNativeGoogleSearch: boolean, includeUrlContext: boolean = true) => {
         const ai = createGeminiClient(builtInGeminiKey);
         const fallbackConfig: any = {};
         if (sysText) {
@@ -2034,7 +2511,9 @@ async function startServer() {
           fallbackConfig.systemInstruction = appendNativeGoogleSearchDirective(undefined);
         }
         if (withNativeGoogleSearch) {
-          fallbackConfig.tools = [{ googleSearch: {} }];
+          fallbackConfig.tools = includeUrlContext
+            ? [{ googleSearch: {} }, { urlContext: {} }]
+            : [{ googleSearch: {} }];
         }
         const gResp = await ai.models.generateContent({
           model: fallbackGeminiModel,
@@ -2057,9 +2536,17 @@ async function startServer() {
       };
 
       try {
-        const resWithTool = await runGeminiFallback(requiresWebSearch);
+        const resWithTool = await runGeminiFallback(requiresWebSearch, true);
         if (resWithTool) return resWithTool;
       } catch (err: any) {
+        if (requiresWebSearch) {
+          try {
+            const resSearchOnly = await runGeminiFallback(true, false);
+            if (resSearchOnly) return resSearchOnly;
+          } catch {
+            // fall through to injected-only fallback below
+          }
+        }
         console.warn(`[Proxy-Fallback] Built-in ${fallbackGeminiModel} (nativeSearch=${requiresWebSearch}) failed:`, err?.message || err);
         if (requiresWebSearch) {
           try {
@@ -2101,10 +2588,10 @@ async function startServer() {
     };
   }
 
-  // Genuine Proxy endpoint with Real Live Web Search, Deep Thinking & Strict SSRF Allowlist
+  // Genuine Proxy endpoint with Live Hijri/Gregorian Time, Real Live Web Search + Web Fetch, Deep Thinking & Strict SSRF Allowlist
   app.post("/api/proxy/:provider", async (req, res) => {
     const { provider } = req.params;
-    const { baseURL, apiKey, endpoint, enableWebSearch, enableDeepThinking, searchQuery, ...upstreamBody } = req.body || {};
+    const { baseURL, apiKey, endpoint, enableWebSearch, enableDeepThinking, searchQuery, clientTimeZone, ...upstreamBody } = req.body || {};
 
     const canonicalBaseURL = PROVIDER_BASE_URLS[provider];
     if (!canonicalBaseURL) {
@@ -2173,38 +2660,65 @@ async function startServer() {
         return res.status(upstream.status).json(upstream.data);
       }
 
-      // Clone messages so we can enrich with live web search context safely
-      const workingMessages: any[] = upstreamBody.messages.map((m: any) => ({ ...m }));
+      // Normalize turn order & inject authoritative live Gregorian + Hijri time on EVERY request
+      const rawSystemParts = upstreamBody.messages
+        .filter((m: any) => m?.role === "system" && typeof m.content === "string")
+        .map((m: any) => m.content.trim())
+        .filter(Boolean);
+      const liveSystemContent = appendLiveDateTimeContext(rawSystemParts.join("\n\n"), clientTimeZone);
+      const normalizedTurns = normalizeTurnOrder(upstreamBody.messages);
+
+      const workingMessages: any[] = provider === "routeway"
+        ? [
+            { role: normalizedTurns[0].role, content: `${liveSystemContent}\n\n${normalizedTurns[0].content}` },
+            ...normalizedTurns.slice(1).map((m) => ({ ...m })),
+          ]
+        : [
+            { role: "system", content: liveSystemContent },
+            ...normalizedTurns.map((m) => ({ ...m })),
+          ];
+
       let webSources: WebSearchResult[] = [];
       let searchQueries: string[] = [];
+      let fetchedPages: FetchedWebPage[] = [];
       let webSearchContextBlock = "";
 
       const lastUserMsg = [...workingMessages].reverse().find((m) => m.role === "user");
       const rawUserText = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
 
-      // Step 1: Real Live Web Search ONLY if enableWebSearch is explicitly true
+      // Step 1: Real Live Web Search + SSRF-safe Web Fetch ONLY if enableWebSearch is explicitly true
       if (enableWebSearch) {
         const queryToUse = typeof searchQuery === "string" && searchQuery.trim() ? searchQuery : rawUserText;
-        console.log(`[Proxy-WebSearch] Executing live web search for ${provider}: "${queryToUse.slice(0, 80)}"`);
-        const searchOutcome = await performWebSearch(queryToUse);
-        if (searchOutcome.query) searchQueries.push(searchOutcome.query);
-        webSources = searchOutcome.results;
+        console.log(`[Proxy-WebSearch+Fetch] Executing live web search & fetch for ${provider}: "${queryToUse.slice(0, 80)}"`);
+        const backupOutcome = await runWebSearchAndFetchBackup(queryToUse);
+        if (backupOutcome.query) searchQueries.push(backupOutcome.query);
+        webSources = backupOutcome.results;
+        fetchedPages = backupOutcome.fetchedPages;
 
+        const ctxBlocks: string[] = [];
         if (webSources.length > 0) {
           const formattedSources = webSources
-            .slice(0, 5)
-            .map((s, idx) => `[${idx + 1}] ${s.title}\nالرابط: ${s.url}\nالملخص: ${(s.snippet || "—").slice(0, 180)}`)
+            .slice(0, 6)
+            .map((s, idx) => `[${idx + 1}] ${s.title}\nالرابط: ${s.url}\nالملخص: ${(s.snippet || "—").slice(0, 220)}`)
             .join("\n\n");
+          ctxBlocks.push(`=== نتائج بحث الويب الحية (Web Search) للاستعلام: "${backupOutcome.query}" ===\n${formattedSources}`);
+        }
+        if (fetchedPages.length > 0) {
+          const formattedPages = fetchedPages
+            .map((p, idx) => `[صفحة مجلوبة ${idx + 1}] ${p.title}\nالرابط: ${p.url}\nالمحتوى:\n${p.excerpt}`)
+            .join("\n\n---\n\n");
+          ctxBlocks.push(`=== محتوى الصفحات المجلوبة (Web Fetch) ===\n${formattedPages}`);
+        }
 
+        if (ctxBlocks.length > 0) {
           webSearchContextBlock =
-            `\n\n=== نتائج بحث الويب الحية (Live Web Search Results) للاستعلام: "${searchOutcome.query}" ===\n` +
-            `${formattedSources}\n` +
+            `\n\n${ctxBlocks.join("\n\n")}\n\n` +
             `=== تعليمات صارمة ===\n` +
-            `- استخدم نتائج البحث الحية أعلاه لتدقيق المعلومات والوقائع.\n` +
+            `- استخدم نتائج البحث الحية ومحتوى الصفحات المجلوبة أعلاه لتدقيق المعلومات والوقائع.\n` +
             `- وثّق إجابتك بروابط المصادر الفعلية بصيغة Markdown مثل [اسم المصدر](الرابط) ولا تخترع أي رابط غير موجود أعلاه.\n`;
         } else {
           webSearchContextBlock =
-            `\n\n[ملاحظة بحث الويب: تم إجراء بحث حي عن "${searchOutcome.query}" ولم يُعثر على نتائج إضافية مطابقة؛ أجب بأمانة ودقة علمية دون اختلاق مصادر.]\n`;
+            `\n\n[ملاحظة بحث الويب: تم إجراء بحث حي عن "${backupOutcome.query}" ولم يُعثر على نتائج إضافية مطابقة؛ أجب بأمانة ودقة علمية دون اختلاق مصادر.]\n`;
         }
 
         const injectContext = (msg: any, addition: string) => ({
@@ -2288,7 +2802,9 @@ async function startServer() {
           thinking: enableDeepThinking ? (thinkingTrace || undefined) : undefined,
           sources: enableWebSearch && mergedSources.length > 0 ? mergedSources : undefined,
           searchQueries: enableWebSearch && mergedQueries.length > 0 ? mergedQueries : undefined,
+          fetchedUrls: enableWebSearch && fetchedPages.length > 0 ? fetchedPages.map((p) => p.url) : undefined,
           webSearchUsed: !!enableWebSearch,
+          webFetchUsed: !!enableWebSearch && fetchedPages.length > 0,
           deepThinkingUsed: !!enableDeepThinking,
         },
       };
@@ -2301,7 +2817,8 @@ async function startServer() {
   });
 
   // Catch unknown /api/* routes with JSON 404 before static/SPA fallback
-  app.all("/api/*", (_req, res) => {
+  app.all("/api/*", (req, res) => {
+    console.warn(`[API 404] ${req.method} ${req.originalUrl}`);
     return res.status(404).json({ error: "API endpoint not found" });
   });
 
@@ -2330,10 +2847,26 @@ async function startServer() {
 
   // Vite middleware for development, static bundle for production
   if (!isProd) {
+    process.env.DISABLE_HMR = "true";
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: "spa",
+    });
+    app.get("/@vite/client", async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest("/@vite/client");
+        if (!result?.code) return next();
+        const patched = result.code.replace(
+          /async connect\(handlers\)\s*\{[\s\S]*?send\(data\)\s*\{\s*wsTransport\.send\(data\);\s*\}/,
+          "async connect() {}, async disconnect() {}, send() {}"
+        );
+        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
+        return res.send(patched);
+      } catch {
+        return next();
+      }
     });
     app.use(vite.middlewares);
   } else {
@@ -2341,8 +2874,25 @@ async function startServer() {
     const distPath = fs.existsSync(path.join(candidateDist, "index.html"))
       ? candidateDist
       : process.cwd();
-    app.use(express.static(distPath, { dotfiles: "deny" }));
+    app.use(
+      express.static(distPath, {
+        dotfiles: "deny",
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (
+            base === "index.html" ||
+            base === "sw.js" ||
+            base === "manifest.webmanifest" ||
+            base === "manifest.json" ||
+            /^workbox-.*\.js$/.test(base)
+          ) {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+          }
+        },
+      })
+    );
     app.get("/manifest.webmanifest", (_req, res) => {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       const webmanifestFile = path.join(distPath, "manifest.webmanifest");
       const jsonManifestFile = path.join(publicPath, "manifest.json");
       if (fs.existsSync(webmanifestFile)) {
@@ -2354,6 +2904,7 @@ async function startServer() {
       }
     });
     app.get("*", (_req, res) => {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

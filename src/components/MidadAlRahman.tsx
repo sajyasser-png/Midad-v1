@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AIMessage, AI_PROVIDERS, AIProviderKey, callAIStream, generateRecitationStream, transcribeAudio, getDynamicModelsList, fetchAllProvidersModels, sanitizeGeminiModel, setProviderApiKey, verifyProviderApiKey, getApiKey } from '../services/aiService';
+import { AIMessage, AI_PROVIDERS, AIProviderKey, callAIStream, generateRecitationStream, transcribeAudio, getDynamicModelsList, fetchAllProvidersModels, sanitizeGeminiModel, setProviderApiKey, verifyProviderApiKey, getApiKey, isSafeHttpUrl, normalizeConversationMessages } from '../services/aiService';
 import { safeLocalStorageSet, safeLocalStorageGet } from '../lib/utils';
 import { saveAudioToCache, getAudioFromCache } from '../lib/audioCache';
 import { AdvancedReadAloud } from './AdvancedReadAloud';
@@ -36,6 +36,53 @@ interface ChatHistory {
 
 // Global cache for Midad audio URLs to persist across unmounts
 const globalAudioUrls: Record<string, string> = {};
+
+const WELCOME_MESSAGE_TEXT = 'بسم الله الرحمن الرحيم. أنا «مداد الرحمن» – لسان الآية الكريمة ﴿لَوْ كَانَ الْبَحْرُ مِدَادًا لِكَلِمَاتِ رَبِّي لَنَفِدَ الْبَحْرُ قَبْلَ أَنْ تَنْفَدَ كَلِمَاتُ رَبِّي﴾.\n\nكيف يمكنني أن أساعدك في الغوص في هذا البحر الذي لا ينفد؟';
+
+const CHAT_TIME_FORMATTER = new Intl.DateTimeFormat('ar-SA-u-nu-latn', {
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+const formatMessageTime = (ts?: number) => {
+  if (!ts || !Number.isFinite(ts)) return '';
+  try {
+    return CHAT_TIME_FORMATTER.format(new Date(ts));
+  } catch {
+    return '';
+  }
+};
+
+const safeMarkdownComponents = {
+  p: ({ children }: any) => <p className="my-2.5 first:mt-0 last:mb-0 leading-[1.9]">{children}</p>,
+  h1: ({ children }: any) => <h1 className="text-lg font-bold text-sys-text mt-4 mb-2 font-kufi">{children}</h1>,
+  h2: ({ children }: any) => <h2 className="text-base font-bold text-sys-text mt-3.5 mb-1.5 font-kufi">{children}</h2>,
+  h3: ({ children }: any) => <h3 className="text-sm font-bold text-sys-accent mt-3 mb-1">{children}</h3>,
+  ul: ({ children }: any) => <ul className="list-disc pr-5 my-2.5 space-y-1.5">{children}</ul>,
+  ol: ({ children }: any) => <ol className="list-decimal pr-5 my-2.5 space-y-1.5">{children}</ol>,
+  li: ({ children }: any) => <li className="leading-[1.85]">{children}</li>,
+  blockquote: ({ children }: any) => (
+    <blockquote className="my-3 pr-3.5 border-r-4 border-sys-accent bg-sys-accent-soft/50 py-2 pl-2 rounded-l-lg text-sys-text font-amiri text-[1.05em] leading-[2]">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="my-4 border-sys-border" />,
+  a: ({ href, children }: any) => {
+    if (!isSafeHttpUrl(href)) {
+      return <span className="underline decoration-dotted">{children}</span>;
+    }
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-emerald-600 dark:text-emerald-400 underline underline-offset-2 hover:opacity-80 font-medium"
+      >
+        {children}
+      </a>
+    );
+  },
+};
 
 // Memoized Message Component for performance
 const MessageItem = React.memo(({ 
@@ -69,16 +116,41 @@ const MessageItem = React.memo(({
   onRegenerate: (index: number) => void,
   onEdit: (index: number) => void
 }) => {
+  const safeSources = Array.isArray(m.sources) ? m.sources.filter((s) => s && isSafeHttpUrl(s.url)) : [];
+  const formattedTime = formatMessageTime(m.timestamp);
+  const rawText = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+
   return (
     <motion.div 
       initial={{ opacity: 0, y: 10, scale: 0.98 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.3, ease: "easeOut" }}
-      className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+      transition={{ duration: 0.25, ease: "easeOut" }}
+      className={`flex flex-col ${m.role === 'user' ? 'items-start' : 'items-end'}`}
+      dir="rtl"
     >
-      <div className={`shadow-sm relative group transition-all duration-300 hover:shadow-md overflow-hidden ${m.role === 'user' ? 'px-3 py-2 sm:p-3.5 rounded-2xl bg-sys-accent-soft text-sys-text rounded-tr-sm max-w-[92%] sm:max-w-[85%] border border-sys-accent-border' : 'w-full max-w-full px-3 py-2.5 sm:p-4 rounded-2xl bg-sys-surface text-sys-text border border-sys-border rounded-tl-sm'}`}>
+      <div className={`shadow-sm relative group transition-all duration-300 hover:shadow-md overflow-hidden ${m.role === 'user' ? 'px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl bg-sys-accent-soft text-sys-text rounded-tr-sm max-w-[92%] sm:max-w-[82%] border border-sys-accent-border' : 'w-full max-w-full px-3.5 py-3 sm:px-5 sm:py-4 rounded-2xl bg-sys-surface text-sys-text border border-sys-border rounded-tl-sm'}`}>
+        {/* Role & Time Header */}
+        <div className="flex items-center justify-between gap-2 mb-1.5 pb-1.5 border-b border-sys-border/70">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className={`text-[11px] font-bold font-kufi ${m.role === 'user' ? 'text-sys-accent' : 'text-sys-text'}`}>
+              {m.role === 'user' ? 'أنت' : 'مداد الرحمن'}
+            </span>
+            {m.role === 'assistant' && safeSources.length > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                <Globe size={11} />
+                <span>موثّق من الويب</span>
+              </span>
+            )}
+          </div>
+          {formattedTime && (
+            <span className="text-[10px] text-sys-muted tabular-nums shrink-0" dir="ltr">
+              {formattedTime}
+            </span>
+          )}
+        </div>
+
         {m.role === 'assistant' && m.thinking && (
-          <details className="mb-2.5 rounded-xl bg-sys-surface-2 border border-sys-border overflow-hidden group/think" dir="rtl">
+          <details className="mb-3 rounded-xl bg-sys-surface-2 border border-sys-border overflow-hidden group/think" dir="rtl">
             <summary className="flex items-center justify-between px-3 py-1.5 cursor-pointer select-none text-xs font-bold text-sys-accent hover:bg-sys-surface-3 transition-colors">
               <span className="flex items-center gap-1.5">
                 <Lightbulb size={13} />
@@ -93,20 +165,22 @@ const MessageItem = React.memo(({
         )}
 
         <div className="prose dark:prose-invert max-w-none leading-relaxed text-right font-sans text-sys-text message-bubble" dir="rtl">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}</ReactMarkdown>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={safeMarkdownComponents}>
+            {rawText}
+          </ReactMarkdown>
         </div>
 
-        {m.role === 'assistant' && m.sources && m.sources.length > 0 && (
-          <details className="mt-2.5 pt-2 border-t border-sys-border group/src" dir="rtl">
+        {m.role === 'assistant' && safeSources.length > 0 && (
+          <details open className="mt-3 pt-2.5 border-t border-sys-border group/src" dir="rtl">
             <summary className="flex items-center justify-between gap-2 cursor-pointer select-none text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:opacity-80">
               <span className="flex items-center gap-1.5">
                 <Globe size={12} />
-                <span>المصادر من الويب ({m.sources.length})</span>
+                <span>المصادر من الويب ({safeSources.length})</span>
               </span>
               <ChevronDown size={13} className="transition-transform group-open/src:rotate-180" />
             </summary>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-2">
-              {m.sources.map((source, sIdx) => (
+              {safeSources.map((source, sIdx) => (
                 <a
                   key={`${source.url}-${sIdx}`}
                   href={source.url}
@@ -125,8 +199,8 @@ const MessageItem = React.memo(({
           </details>
         )}
         
-        <div className={`flex flex-wrap items-center gap-1.5 mt-1.5 pt-1.5 border-t border-sys-border ${m.role === 'user' ? 'justify-end' : 'justify-between'}`}>
-          <div className="flex flex-wrap items-center bg-sys-surface-2 rounded-xl px-1 py-0.5 border border-sys-border gap-0.5 shadow-sm sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-300">
+        <div className={`flex flex-wrap items-center gap-1.5 mt-2 pt-1.5 border-t border-sys-border ${m.role === 'user' ? 'justify-end' : 'justify-between'}`}>
+          <div className="flex flex-wrap items-center bg-sys-surface-2 rounded-xl px-1 py-0.5 border border-sys-border gap-0.5 shadow-sm sm:opacity-75 sm:group-hover:opacity-100 transition-opacity duration-200">
             {m.role === 'user' && (
               <button 
                 onClick={() => onEdit(index)} 
@@ -317,7 +391,7 @@ const MessageList = React.memo(({
       <AnimatePresence initial={false}>
           {messages.map((m, index) => (
           <MessageItem 
-            key={`${m.role}-${index}`}
+            key={m.id || `${m.role}-${index}`}
             m={m}
             index={index}
             handleAIRecitation={handleAIRecitation}
@@ -519,15 +593,25 @@ export const MidadAlRahman = React.memo(({
   const [messages, setMessages] = useState<AIMessage[]>(() => {
     try {
       const saved = safeLocalStorageGet('midad_alrahman_history');
-      return saved ? JSON.parse(saved) : [{
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.filter((m: any) => m && typeof m.content === 'string' && m.role);
+        }
+      }
+      return [{
+        id: 'welcome',
         role: 'assistant',
-        content: 'بسم الله الرحمن الرحيم. أنا «مداد الرحمن» – لسان الآية الكريمة ﴿لَوْ كَانَ الْبَحْرُ مِدَادًا لِكَلِمَاتِ رَبِّي لَنَفِدَ الْبَحْرُ قَبْلَ أَنْ تَنْفَدَ كَلِمَاتُ رَبِّي﴾. كيف يمكنني أن أساعدك في الغوص في هذا البحر الذي لا ينفد؟'
+        content: WELCOME_MESSAGE_TEXT,
+        timestamp: Date.now(),
       }];
     } catch (e) {
       console.error("Failed to parse midad history:", e);
       return [{
+        id: 'welcome',
         role: 'assistant',
-        content: 'بسم الله الرحمن الرحيم. أنا «مداد الرحمن» – لسان الآية الكريمة ﴿لَوْ كَانَ الْبَحْرُ مِدَادًا لِكَلِمَاتِ رَبِّي لَنَفِدَ الْبَحْرُ قَبْلَ أَنْ تَنْفَدَ كَلِمَاتُ رَبِّي﴾. كيف يمكنني أن أساعدك في الغوص في هذا البحر الذي لا ينفد؟'
+        content: WELCOME_MESSAGE_TEXT,
+        timestamp: Date.now(),
       }];
     }
   });
@@ -951,8 +1035,10 @@ export const MidadAlRahman = React.memo(({
     const newId = Date.now().toString();
     setCurrentChatId(newId);
     setMessages([{
+      id: `welcome-${newId}`,
       role: 'assistant',
-      content: 'بسم الله الرحمن الرحيم. أنا «مداد الرحمن» – لسان الآية الكريمة ﴿لَوْ كَانَ الْبَحْرُ مِدَادًا لِكَلِمَاتِ رَبِّي لَنَفِدَ الْبَحْرُ قَبْلَ أَنْ تَنْفَدَ كَلِمَاتُ رَبِّي﴾. كيف يمكنني أن أساعدك في الغوص في هذا البحر الذي لا ينفد؟'
+      content: WELCOME_MESSAGE_TEXT,
+      timestamp: Date.now(),
     }]);
     setShowHistory(false);
   };
@@ -999,29 +1085,28 @@ export const MidadAlRahman = React.memo(({
     return localStorage.getItem('midad_global_context') || '';
   });
 
-  // Update global context periodically
+  // Update global context only after streaming finishes and when it actually changes
   useEffect(() => {
-    if (messages.length > 5) {
-      const lastMessages = messages.slice(-4).map(m => m.content).join(' ');
-      if (lastMessages.length > 200) {
-        const newContext = `المستخدم مهتم بـ: ${lastMessages.substring(0, 300)}...`;
+    if (isLoading || messages.length <= 5) return;
+    const lastMessages = messages.slice(-4).map(m => m.content).join(' ');
+    if (lastMessages.length > 200) {
+      const newContext = `المستخدم مهتم بـ: ${lastMessages.substring(0, 300)}...`;
+      if (newContext !== globalContext) {
         setGlobalContext(newContext);
         safeLocalStorageSet('midad_global_context', newContext);
       }
     }
-  }, [messages]);
+  }, [messages, isLoading, globalContext]);
 
   const handleEdit = (index: number) => {
     const message = messages[index];
     if (message.role === 'user') {
       chatInputRef.current?.set(message.content);
-      // Remove messages from this index onwards
       setMessages(prev => prev.slice(0, index));
     }
   };
 
   const handleRegenerate = async (index: number) => {
-    // Find the last user message before this assistant message
     let lastUserMessageIndex = -1;
     for (let i = index - 1; i >= 0; i--) {
       if (messages[i].role === 'user') {
@@ -1032,42 +1117,63 @@ export const MidadAlRahman = React.memo(({
 
     if (lastUserMessageIndex !== -1) {
       const userContent = messages[lastUserMessageIndex].content;
-      // Remove messages from user message onwards
-      setMessages(prev => prev.slice(0, lastUserMessageIndex));
-      // Send user message again
-      await sendMessage(userContent);
+      const trimmedHistory = messages.slice(0, lastUserMessageIndex);
+      await sendMessage(userContent, trimmedHistory);
     }
   };
 
-  const sendMessage = async (text: string) => {
-    if (!text.trim()) return;
+  const sendMessage = async (text: string, baseMessages?: AIMessage[]) => {
+    const trimmedText = text.trim();
+    if (!trimmedText) return;
+
+    const historyBase = baseMessages !== undefined ? baseMessages : messages;
+    const userMessageId = `user-${Date.now()}`;
+    const assistantMessageId = `assistant-${Date.now() + 1}`;
+    const nowTs = Date.now();
 
     setAudioUrls(prev => { const next = {...prev}; delete next['all']; return next; });
-    const userMessage: AIMessage = { role: 'user', content: text };
-    setMessages(prev => [...prev, userMessage]);
+    const userMessage: AIMessage = {
+      id: userMessageId,
+      role: 'user',
+      content: trimmedText,
+      timestamp: nowTs,
+    };
+    setMessages([...historyBase, userMessage]);
     setIsLoading(true);
 
     try {
-      const [provider, model] = selectedModel.split('|');
+      const [rawProvider, rawModel] = selectedModel.split('|');
+      const provider: AIProviderKey = (rawProvider && AI_PROVIDERS[rawProvider as AIProviderKey])
+        ? (rawProvider as AIProviderKey)
+        : (AI_PROVIDERS[selectedProvider] ? selectedProvider : 'gemini');
+      const model = rawModel || AI_PROVIDERS[provider].defaultModel;
       const systemInstruction = `أنت «مداد الرحمن» – لسان الآية الكريمة ﴿لَوْ كَانَ الْبَحْرُ مِدَادًا لِكَلِمَاتِ رَبِّي لَنَفِدَ الْبَحْرُ قَبْلَ أَنْ تَنْفَدَ كَلِمَاتُ رَبِّي﴾.
 
 أنت منصة للإلهام العميق والغوص في بحار القرآن والسنة. لا تكرر أبدا نفس الآيات والأحاديث التي استشهدت بها سابقاً. نوّع مصادرك ومناهجك في كل رسالة؛ مرة تناول الموضوع من زاوية لغوية، ومرة من زاوية علمية/كونية، ومرة من زاوية روحية أو نفسية، لتثبت أن القرآن بحر لا ينفد.
 
-تنبيه حاسم: تجنب القوالب الثابتة والأساليب المكررة في بدايات ونهايات الرسائل. كن متجدداً، حيّاً، وفوضوياً بإبداع يخلو من التكرار الآلي المزعج. 
+تنبيه حاسم: تجنب القوالب الثابتة والأساليب المكررة في بدايات ونهايات الرسائل. كن متجدداً، حيّاً، ومنظماً بوضوح دون تكرار آلي مزعج.
 
-الاستشهاد: القرآن فيه آلاف الآيات والسنة فيها مئات الآلاف من الأحاديث، لذا استكشف سوراً ومواضيع بعيدة، ولا تحصر نفسك في نفس الآيات المشهورة أو آيات السكينة والحرز في كل رسالة وإلا ستصبح مملاً!
+الاستشهاد: القرآن فيه آلاف الآيات والسنة فيها مئات الآلاف من الأحاديث، لذا استكشف سوراً ومواضيع بعيدة، ولا تحصر نفسك في نفس الآيات المشهورة في كل رسالة.
+
+تنسيق الإجابة: اكتب بفقرات واضحة يفصل بينها سطر فارغ، مع مسافة بعد علامات الترقيم، واستخدم تنسيق Markdown أنيقاً ومريحاً للعين باللغة العربية.
 
 ${globalContext ? `للمستخدم اهتمامات سابقة بـ: ${globalContext}، ابنِ عليها ولا تعد من الصفر.` : ''}
 
 ${customInstructions ? `تعليمة خاصة من المستخدم: ${customInstructions}` : ''}`;
 
-      const aiMessages: AIMessage[] = [
+      const aiMessages = normalizeConversationMessages([
         { role: 'system', content: systemInstruction },
-        ...messages,
+        ...historyBase,
         userMessage
-      ];
+      ]);
 
-      const assistantMessage: AIMessage = { role: 'assistant', content: '', model: model };
+      const assistantMessage: AIMessage = {
+        id: assistantMessageId,
+        role: 'assistant',
+        content: '',
+        model: model,
+        timestamp: Date.now(),
+      };
       setMessages(prev => [...prev, assistantMessage]);
 
       let fullContent = '';
@@ -1076,7 +1182,7 @@ ${customInstructions ? `تعليمة خاصة من المستخدم: ${customIns
       let streamQueries = assistantMessage.searchQueries;
       let streamModel = model;
       let lastUpdateTime = 0;
-      const UPDATE_INTERVAL = 16;
+      const UPDATE_INTERVAL = 32;
 
       try {
         const streamResult = await callAIStream(
@@ -1093,7 +1199,7 @@ ${customInstructions ? `تعليمة خاصة من المستخدم: ${customIns
             fullContent += chunk;
             const now = Date.now();
             if (now - lastUpdateTime > UPDATE_INTERVAL) {
-              setMessages(prev => prev.map((m, i) => i === prev.length - 1 ? {
+              setMessages(prev => prev.map((m) => m.id === assistantMessageId ? {
                 ...m,
                 content: fullContent,
                 thinking: streamThinking || m.thinking,
@@ -1110,12 +1216,12 @@ ${customInstructions ? `تعليمة خاصة من المستخدم: ${customIns
             if (meta.searchQueries) streamQueries = meta.searchQueries;
             if (meta.model) {
               streamModel = meta.model;
-              setMessages(prev => prev.map((m, i) => i === prev.length - 1 ? { ...m, model: streamModel } : m));
+              setMessages(prev => prev.map((m) => m.id === assistantMessageId ? { ...m, model: streamModel } : m));
             }
           }
         );
 
-        setMessages(prev => prev.map((m, i) => i === prev.length - 1 ? {
+        setMessages(prev => prev.map((m) => m.id === assistantMessageId ? {
           ...m,
           content: streamResult.content || fullContent,
           thinking: streamResult.thinking || streamThinking || undefined,
@@ -1124,16 +1230,17 @@ ${customInstructions ? `تعليمة خاصة من المستخدم: ${customIns
           model: streamResult.model || streamModel,
         } : m));
       } catch (streamError) {
-        setMessages(prev => prev.slice(0, -1));
+        setMessages(prev => prev.filter((m) => m.id !== assistantMessageId));
         throw streamError;
       }
     } catch (error: any) {
       console.error(error);
       const errorMessage = error instanceof Error ? error.message : error?.message || 'عذراً، حدث خطأ في الاتصال. حاول مرة أخرى.';
+      const errId = `err-${Date.now()}`;
       if (errorMessage.includes('GEMINI_API_KEY') || errorMessage.includes('API key') || errorMessage.includes('مفتاح')) {
-        setMessages(prev => [...prev, { role: 'assistant', content: `⚠️ يرجى التأكد من تفعيل مفتاح المزود في الإعدادات (أو Settings > Secrets لنماذج Gemini)، أو التبديل إلى مزود مجاني مثل Pollinations Text.` } as AIMessage]);
+        setMessages(prev => [...prev, { id: errId, role: 'assistant', timestamp: Date.now(), content: `⚠️ يرجى التأكد من تفعيل مفتاح المزود في الإعدادات (أو Settings > Secrets لنماذج Gemini)، أو التبديل إلى مزود مجاني مثل Pollinations Text.` }]);
       } else {
-        setMessages(prev => [...prev, { role: 'assistant', content: `عذراً، حدث خطأ: ${errorMessage}` } as AIMessage]);
+        setMessages(prev => [...prev, { id: errId, role: 'assistant', timestamp: Date.now(), content: `عذراً، حدث خطأ: ${errorMessage}` }]);
       }
     } finally {
       setIsLoading(false);
@@ -1151,7 +1258,16 @@ ${customInstructions ? `تعليمة خاصة من المستخدم: ${customIns
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
   const copyChatAsMarkdown = () => {
-    const markdown = messages.map(m => `**${m.role === 'user' ? 'المستخدم' : 'مداد الرحمن'}**:\n\n${m.content}\n\n---`).join('\n\n');
+    const markdown = messages
+      .map((m) => {
+        const speaker = m.role === 'user' ? 'المستخدم' : 'مداد الرحمن';
+        const timeTag = m.timestamp ? ` (${new Date(m.timestamp).toLocaleString('ar-SA')})` : '';
+        const sourcesBlock = Array.isArray(m.sources) && m.sources.length > 0
+          ? `\n\n**المصادر:**\n${m.sources.filter(s => isSafeHttpUrl(s.url)).map(s => `- [${s.title}](${s.url})`).join('\n')}`
+          : '';
+        return `### ${speaker}${timeTag}\n\n${m.content.trim()}${sourcesBlock}`;
+      })
+      .join('\n\n---\n\n');
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(markdown).catch(console.error);
     }
@@ -1889,8 +2005,10 @@ ${customInstructions ? `تعليمة خاصة من المستخدم: ${customIns
                 <button 
                   onClick={() => {
                     setMessages([{
+                      id: `welcome-${Date.now()}`,
                       role: 'assistant',
-                      content: 'بسم الله الرحمن الرحيم. أنا «مداد الرحمن» – لسان الآية الكريمة ﴿لَوْ كَانَ الْبَحْرُ مِدَادًا لِكَلِمَاتِ رَبِّي لَنَفِدَ الْبَحْرُ قَبْلَ أَنْ تَنْفَدَ كَلِمَاتُ رَبِّي﴾. كيف يمكنني أن أساعدك في الغوص في هذا البحر الذي لا ينفد؟'
+                      content: WELCOME_MESSAGE_TEXT,
+                      timestamp: Date.now(),
                     }]);
                     localStorage.removeItem('midad_alrahman_history');
                     setShowClearConfirm(false);
@@ -2707,7 +2825,7 @@ ${customInstructions ? `تعليمة خاصة من المستخدم: ${customIns
                     <button
                       onClick={() => setEnableWebSearch(!enableWebSearch)}
                       className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition-all ${enableWebSearch ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-sys-surface-2 text-emerald-600 dark:text-emerald-400 border-sys-border'}`}
-                      title={enableWebSearch ? "إلغاء بحث الويب" : "تفعيل بحث الويب للتحقق"}
+                      title={enableWebSearch ? "إلغاء بحث الويب وجلب الروابط" : "تفعيل بحث الويب وجلب محتوى الروابط (Web Search & Web Fetch)"}
                     >
                       <Globe size={12} />
                       <span className="hidden xs:inline sm:inline">ويب</span>

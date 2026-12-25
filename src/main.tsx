@@ -45,8 +45,63 @@ import {createRoot} from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+import { syncAppBuildCache } from './lib/pwaSync';
 
-registerSW({ immediate: true });
+declare const __APP_BUILD_ID__: string;
+
+const currentBuildId = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : '';
+
+// Remove stale _sync query param after a manual PWA cache refresh
+try {
+  const currentUrl = new URL(window.location.href);
+  if (currentUrl.searchParams.has('_sync')) {
+    currentUrl.searchParams.delete('_sync');
+    window.history.replaceState({}, '', currentUrl.toString());
+  }
+} catch {
+  // ignore URL errors
+}
+
+// Clear outdated Workbox/runtime caches whenever a new build is detected
+void syncAppBuildCache(currentBuildId);
+
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  let hasReloadedForSW = false;
+  try {
+    hasReloadedForSW = window.sessionStorage.getItem('midad_sw_reloaded') === currentBuildId;
+  } catch {
+    // ignore storage errors
+  }
+  const hadController = Boolean(navigator.serviceWorker.controller);
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || hasReloadedForSW) return;
+    hasReloadedForSW = true;
+    try {
+      window.sessionStorage.setItem('midad_sw_reloaded', currentBuildId);
+    } catch {
+      // ignore storage errors
+    }
+    window.location.reload();
+  });
+}
+
+const updateSW = registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    void updateSW(true);
+  },
+  onRegisteredSW(_swUrl, registration) {
+    if (!registration) return;
+    void registration.update().catch(() => {});
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void registration.update().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  },
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -1,5 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400;1,700&family=Amiri+Quran&family=Vazirmatn:wght@100..900&family=Reem+Kufi:wght@400..700&family=Noto+Kufi+Arabic:wght@100..900&display=swap');
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -398,13 +399,31 @@ html[data-ui-style="classic"].dark .noor-mode.islamic-pattern {
   height: 100dvh;
 }
 
-/* AI Chat Stability */
+/* AI Chat Stability & RTL Readability */
 .message-bubble {
   overflow-wrap: anywhere;
   word-break: break-word;
   contain: layout;
   min-height: 1.5em;
   max-width: 100%;
+  line-height: 1.9;
+}
+
+.message-bubble > :first-child {
+  margin-top: 0;
+}
+
+.message-bubble > :last-child {
+  margin-bottom: 0;
+}
+
+.message-bubble p + p {
+  margin-top: 0.75rem;
+}
+
+.message-bubble hr {
+  margin: 1rem 0;
+  border-color: var(--sys-border);
 }
 
 .prose {

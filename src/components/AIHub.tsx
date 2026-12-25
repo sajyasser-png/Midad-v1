@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Send, Trash2, History, Sparkles, X, ChevronLeft, ChevronDown, MessageSquare, Book, Lightbulb, ShieldAlert, RotateCcw, Copy, Volume2, Trash, StopCircle, RefreshCw, Share2, AudioLines, Image as ImageIcon, Palette, MonitorPlay, Cpu, ArrowDown, Heart, Users, Zap, Leaf, Mic, Brain, BookOpen, Download, Square as SquareIcon, Loader2, Terminal, Settings2, MoreVertical, Globe, ExternalLink, Monitor, Sun, Moon, KeyRound, Eye, EyeOff, CheckCircle2, ShieldCheck } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AIProviderKey, AI_PROVIDERS, AIMessage, WebSource, generateRecitationStream, callAIStream, getDynamicModelsList, fetchAllProvidersModels, sanitizeGeminiModel, setProviderApiKey, verifyProviderApiKey, getApiKey } from '../services/aiService';
+import { AIProviderKey, AI_PROVIDERS, AIMessage, WebSource, generateRecitationStream, callAIStream, getDynamicModelsList, fetchAllProvidersModels, sanitizeGeminiModel, setProviderApiKey, verifyProviderApiKey, getApiKey, isSafeHttpUrl, normalizeConversationMessages } from '../services/aiService';
 import { ReadAloud } from './ReadAloud';
 import { ImageGenerator } from './ImageGenerator';
 import { safeLocalStorageSet, getSurahDisplayName } from '../lib/utils';
@@ -48,6 +48,54 @@ interface AIHubProps {
 
 // Global cache for AIHub audio URLs to persist across unmounts
 const globalAudioUrls: Record<string, string> = {};
+
+const CHAT_TIME_FORMATTER = new Intl.DateTimeFormat('ar-SA-u-nu-latn', {
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+const formatMessageTime = (ts?: number) => {
+  if (!ts || !Number.isFinite(ts)) return '';
+  try {
+    return CHAT_TIME_FORMATTER.format(new Date(ts));
+  } catch {
+    return '';
+  }
+};
+
+const createSafeMarkdownComponents = (isUser: boolean) => ({
+  p: ({ children }: any) => <p className="my-2.5 first:mt-0 last:mb-0 leading-[1.9]">{children}</p>,
+  h1: ({ children }: any) => <h1 className={`text-lg font-bold mt-4 mb-2 font-kufi ${isUser ? 'text-sys-accent-text' : 'text-sys-text'}`}>{children}</h1>,
+  h2: ({ children }: any) => <h2 className={`text-base font-bold mt-3.5 mb-1.5 font-kufi ${isUser ? 'text-sys-accent-text' : 'text-sys-text'}`}>{children}</h2>,
+  h3: ({ children }: any) => <h3 className={`text-sm font-bold mt-3 mb-1 ${isUser ? 'text-sys-accent-text' : 'text-sys-accent'}`}>{children}</h3>,
+  ul: ({ children }: any) => <ul className="list-disc pr-5 my-2.5 space-y-1.5">{children}</ul>,
+  ol: ({ children }: any) => <ol className="list-decimal pr-5 my-2.5 space-y-1.5">{children}</ol>,
+  li: ({ children }: any) => <li className="leading-[1.85]">{children}</li>,
+  blockquote: ({ children }: any) => (
+    <blockquote className={`my-3 pr-3.5 border-r-4 py-2 pl-2 rounded-l-lg font-amiri text-[1.05em] leading-[2] ${isUser ? 'border-white/50 bg-black/15 text-sys-accent-text' : 'border-sys-accent bg-sys-accent-soft/50 text-sys-text'}`}>
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className={`my-4 ${isUser ? 'border-current/20' : 'border-sys-border'}`} />,
+  a: ({ href, children }: any) => {
+    if (!isSafeHttpUrl(href)) {
+      return <span className="underline decoration-dotted">{children}</span>;
+    }
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`underline underline-offset-2 hover:opacity-80 font-medium ${isUser ? 'text-sys-accent-text' : 'text-emerald-600 dark:text-emerald-400'}`}
+      >
+        {children}
+      </a>
+    );
+  },
+});
+
+const assistantMarkdownComponents = createSafeMarkdownComponents(false);
+const userMarkdownComponents = createSafeMarkdownComponents(true);
 
 export interface ChatInputRef {
   append: (text: string) => void;
@@ -219,7 +267,7 @@ const ChatInput = React.memo(React.forwardRef<ChatInputRef, {
               type="button"
               onClick={onToggleWebSearch}
               className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 border ${enableWebSearch ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-sys-surface-2 text-emerald-700 dark:text-emerald-300 border-sys-border hover:bg-sys-surface-3'}`}
-              title="تفعيل أو تعطيل البحث الفعلي في الويب لجميع النماذج"
+              title="تفعيل أو تعطيل بحث الويب وجلب محتوى الروابط (Web Search & Web Fetch)"
             >
               <Globe size={13} />
               <span className="hidden sm:inline">ويب</span>
@@ -879,17 +927,31 @@ ${commandText}`;
         });
       }
 
-      // Include full conversation history without artificial quota slicing
-      const recentHistory = currentMessages.filter(m => m.type !== 'event').map(m => ({
-        role: m.role,
-        content: m.content
-      }));
-      history.push(...recentHistory);
-      
-      // Add current message
-      history.push({ role: 'user', content: messageText });
+      // Include full conversation history without duplicating the regenerated user turn
+      const historySource = isRegenerate
+        ? (() => {
+            const nonEvent = currentMessages.filter(m => m.type !== 'event');
+            const lastItem = nonEvent[nonEvent.length - 1];
+            return (lastItem && lastItem.role === 'user' && lastItem.content === messageText)
+              ? nonEvent.slice(0, -1)
+              : nonEvent;
+          })()
+        : currentMessages.filter(m => m.type !== 'event');
 
-      const [provider, model] = selectedModel.split('|');
+      const recentHistory: AIMessage[] = [
+        ...historySource.map(m => ({
+          role: m.role,
+          content: m.content
+        })),
+        { role: 'user', content: messageText }
+      ];
+      history.push(...normalizeConversationMessages(recentHistory));
+
+      const [rawProvider, rawModel] = selectedModel.split('|');
+      const provider: AIProviderKey = (rawProvider && AI_PROVIDERS[rawProvider as AIProviderKey])
+        ? (rawProvider as AIProviderKey)
+        : (AI_PROVIDERS[localProvider] ? localProvider : 'gemini');
+      const model = rawModel || AI_PROVIDERS[provider].defaultModel;
 
       const assistantMessageId = (Date.now() + 1).toString();
       const assistantMessage: Message = {
@@ -1090,14 +1152,22 @@ ${commandText}`;
   const regenerateMessage = async (index: number) => {
     if (isLoading) return;
     
-    // Get all messages up to the user message that prompted this response
+    // Get all messages up to and including the user message that prompted this response
     const previousMessages = messages.slice(0, index);
-    const userMessage = [...previousMessages].reverse().find(m => m.role === 'user');
-    
-    if (!userMessage) return;
+    let lastUserIndex = -1;
+    for (let i = previousMessages.length - 1; i >= 0; i--) {
+      if (previousMessages[i].role === 'user') {
+        lastUserIndex = i;
+        break;
+      }
+    }
+    if (lastUserIndex === -1) return;
 
-    // Resend the user message with the custom history
-    await handleSend(userMessage.content, true, previousMessages);
+    const trimmedHistory = previousMessages.slice(0, lastUserIndex + 1);
+    const userMessage = trimmedHistory[lastUserIndex];
+
+    // Resend the user message cleanly without duplicating it
+    await handleSend(userMessage.content, true, trimmedHistory);
   };
 
   const suggestions = [
@@ -1220,7 +1290,7 @@ ${commandText}`;
                       />
                     </label>
                     <label className="flex items-center justify-between cursor-pointer">
-                      <span className="text-sm text-sys-muted">تفعيل بحث الويب الحقيقي (لجميع النماذج)</span>
+                      <span className="text-sm text-sys-muted">تفعيل بحث الويب وجلب محتوى الروابط (لجميع النماذج)</span>
                       <input
                         type="checkbox"
                         checked={enableWebSearch}
@@ -1699,53 +1769,81 @@ ${commandText}`;
                           ? 'px-3 py-2 sm:p-3.5 rounded-2xl bg-sys-accent text-sys-accent-text rounded-tr-sm max-w-[92%] sm:max-w-[85%] border border-sys-accent-border' 
                           : 'w-full max-w-full px-3 py-2.5 sm:p-4 rounded-2xl bg-sys-surface text-sys-text border border-sys-border rounded-tl-sm'
                       }`}>
-                        {m.role === 'assistant' && m.thinking && (
-                          <details className="mb-2.5 rounded-xl bg-sys-surface-2 border border-sys-border overflow-hidden group/think" dir="rtl">
-                            <summary className="flex items-center justify-between px-3 py-1.5 cursor-pointer select-none text-xs font-bold text-sys-accent hover:bg-sys-surface-3 transition-colors">
-                              <span className="flex items-center gap-1.5">
-                                <Lightbulb size={13} />
-                                سير التفكير العميق
-                              </span>
-                              <ChevronDown size={13} className="transition-transform group-open/think:rotate-180" />
-                            </summary>
-                            <div className="px-3 py-2 text-xs leading-relaxed text-sys-muted border-t border-sys-border whitespace-pre-wrap max-h-56 overflow-y-auto custom-scrollbar">
-                              {m.thinking}
-                            </div>
-                          </details>
-                        )}
+                        {(() => {
+                          const safeSources = Array.isArray(m.sources) ? m.sources.filter((s) => s && isSafeHttpUrl(s.url)) : [];
+                          const formattedTime = formatMessageTime(m.timestamp);
+                          return (
+                            <>
+                              <div className={`flex items-center justify-between gap-2 pb-1.5 mb-2 border-b text-[10px] font-bold ${
+                                m.role === 'user' ? 'border-current/15 text-sys-accent-text/90' : 'border-sys-border/70 text-sys-muted'
+                              }`}>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="truncate">{m.role === 'user' ? 'أنت' : 'المساعد الذكي'}</span>
+                                  {m.role === 'assistant' && safeSources.length > 0 && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[9px] font-bold shrink-0">
+                                      <Globe size={9} />
+                                      موثّق من الويب
+                                    </span>
+                                  )}
+                                </div>
+                                {formattedTime && <span className="opacity-75 font-normal tabular-nums shrink-0">{formattedTime}</span>}
+                              </div>
 
-                        <div className={`prose prose-sm max-w-none font-vazir leading-relaxed message-bubble ${m.role === 'user' ? 'text-sys-accent-text' : 'text-sys-text dark:prose-invert'}`}>
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}</ReactMarkdown>
-                        </div>
-
-                        {m.role === 'assistant' && m.sources && m.sources.length > 0 && (
-                          <details className="mt-2.5 pt-2 border-t border-sys-border group/src" dir="rtl">
-                            <summary className="flex items-center justify-between gap-2 cursor-pointer select-none text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:opacity-80">
-                              <span className="flex items-center gap-1.5">
-                                <Globe size={12} />
-                                <span>المصادر من الويب ({m.sources.length})</span>
-                              </span>
-                              <ChevronDown size={13} className="transition-transform group-open/src:rotate-180" />
-                            </summary>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-2">
-                              {m.sources.map((source, sIdx) => (
-                                <a
-                                  key={`${source.url}-${sIdx}`}
-                                  href={source.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="flex items-start justify-between gap-2 p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 hover:border-emerald-500/60 transition-all text-right group/srcitem"
-                                >
-                                  <div className="min-w-0 flex-1">
-                                    <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 truncate group-hover/srcitem:underline">{source.title}</div>
-                                    {source.snippet && <p className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80 line-clamp-1 mt-0.5">{source.snippet}</p>}
+                              {m.role === 'assistant' && m.thinking && (
+                                <details className="mb-2.5 rounded-xl bg-sys-surface-2 border border-sys-border overflow-hidden group/think" dir="rtl">
+                                  <summary className="flex items-center justify-between px-3 py-1.5 cursor-pointer select-none text-xs font-bold text-sys-accent hover:bg-sys-surface-3 transition-colors">
+                                    <span className="flex items-center gap-1.5">
+                                      <Lightbulb size={13} />
+                                      سير التفكير العميق
+                                    </span>
+                                    <ChevronDown size={13} className="transition-transform group-open/think:rotate-180" />
+                                  </summary>
+                                  <div className="px-3 py-2 text-xs leading-relaxed text-sys-muted border-t border-sys-border whitespace-pre-wrap max-h-56 overflow-y-auto custom-scrollbar">
+                                    {m.thinking}
                                   </div>
-                                  <ExternalLink size={11} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                                </a>
-                              ))}
-                            </div>
-                          </details>
-                        )}
+                                </details>
+                              )}
+
+                              <div className={`prose prose-sm max-w-none font-vazir leading-[1.9] message-bubble ${m.role === 'user' ? 'text-sys-accent-text' : 'text-sys-text dark:prose-invert'}`}>
+                                <ReactMarkdown
+                                  remarkPlugins={[remarkGfm]}
+                                  components={m.role === 'user' ? userMarkdownComponents : assistantMarkdownComponents}
+                                >
+                                  {typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}
+                                </ReactMarkdown>
+                              </div>
+
+                              {m.role === 'assistant' && safeSources.length > 0 && (
+                                <details open className="mt-3 pt-2 border-t border-sys-border group/src" dir="rtl">
+                                  <summary className="flex items-center justify-between gap-2 cursor-pointer select-none text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:opacity-80">
+                                    <span className="flex items-center gap-1.5">
+                                      <Globe size={12} />
+                                      <span>المصادر من الويب ({safeSources.length})</span>
+                                    </span>
+                                    <ChevronDown size={13} className="transition-transform group-open/src:rotate-180" />
+                                  </summary>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-2">
+                                    {safeSources.map((source, sIdx) => (
+                                      <a
+                                        key={`${source.url}-${sIdx}`}
+                                        href={source.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex items-start justify-between gap-2 p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 hover:border-emerald-500/60 transition-all text-right group/srcitem"
+                                      >
+                                        <div className="min-w-0 flex-1">
+                                          <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 truncate group-hover/srcitem:underline">{source.title}</div>
+                                          {source.snippet && <p className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80 line-clamp-1 mt-0.5">{source.snippet}</p>}
+                                        </div>
+                                        <ExternalLink size={11} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                                      </a>
+                                    ))}
+                                  </div>
+                                </details>
+                              )}
+                            </>
+                          );
+                        })()}
                         
                         <div className={`flex flex-wrap items-center gap-1.5 mt-1.5 pt-1.5 border-t ${m.role === 'user' ? 'border-current/15 justify-end' : 'border-sys-border justify-between'}`}>
                           <div className={`flex flex-wrap items-center rounded-xl px-1 py-0.5 border gap-0.5 shadow-sm sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-300 ${m.role === 'user' ? 'bg-black/20 border-white/15' : 'bg-sys-surface-2 border-sys-border'}`}>
@@ -1816,10 +1914,6 @@ ${commandText}`;
                               <span className="truncate max-w-[140px]">{m.model}</span>
                             </div>
                           )}
-                        </div>
-                        
-                        <div className="mt-1 text-[10px] opacity-60 flex justify-between items-center px-0.5 tabular-nums">
-                          <span>{new Date(m.timestamp).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
                         </div>
                       </div>
                     )}
